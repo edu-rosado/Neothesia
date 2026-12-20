@@ -8,9 +8,12 @@ members = [
   "neothesia-cli",
   "neothesia-core",
   "neothesia-image",
+  "neothesia-plugin-api",
+  "neothesia-plugin-host",
   "midi-file",
   "midi-io",
   "nuon",
+  "plugins/example-neothesia-plugin",
 ]
 
 default-members = ["neothesia"]
@@ -26,6 +29,8 @@ debug = "line-tables-only"
 wgpu-jumpstart = { path = "./wgpu-jumpstart" }
 neothesia-core = { path = "./neothesia-core" }
 neothesia-image = { path = "./neothesia-image" }
+neothesia-plugin-api = { path = "./neothesia-plugin-api" }
+neothesia-plugin-host = { path = "./neothesia-plugin-host" }
 midi-file = { path = "./midi-file" }
 midi-io = { path = "./midi-io" }
 piano-layout = { path = "./piano-layout" }
@@ -59,6 +64,10 @@ midir = "0.11"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSBundle", "NSString"] }
 ron = "0.12"
 serde = "1"
+serde_json = "1"
+zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+extism = { version = "=1.42.0", default-features = false }
+extism-pdk = "=1.4.1"
 raw-window-handle = "0.6.0"
 
 profiling = "1.0"

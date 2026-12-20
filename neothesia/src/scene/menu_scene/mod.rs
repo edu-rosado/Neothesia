@@ -8,6 +8,7 @@ use midi_picker::{is_midi_file, open_midi_file, open_midi_file_picker};
 mod neo_btn;
 use neo_btn::{neo_btn, neo_btn_icon};
 
+mod plugins;
 mod settings;
 mod tracks;
 
@@ -131,6 +132,7 @@ impl MenuScene {
             Page::Exit => self.exit_page_ui(ctx, &mut nuon),
             Page::Main => self.main_page_ui(ctx, &mut nuon),
             Page::Settings => self.settings_page_ui(ctx, &mut nuon),
+            Page::Plugins => self.plugins_page_ui(ctx, &mut nuon),
             Page::TrackSelection => self.tracks_page_ui(ctx, &mut nuon),
         }
 
@@ -225,6 +227,16 @@ impl MenuScene {
                             .build(ui)
                         {
                             self.state.go_to(Page::Settings);
+                        }
+
+                        nuon::translate().y(h + gap).add_to_current(ui);
+
+                        if neo_btn()
+                            .size(w, h)
+                            .label(locals::menu::plugins())
+                            .build(ui)
+                        {
+                            self.state.go_to(Page::Plugins);
                         }
 
                         nuon::translate().y(h + gap).add_to_current(ui);
@@ -397,6 +409,10 @@ impl Scene for MenuScene {
                     self.state.go_to(Page::Settings);
                 }
 
+                if event.key_pressed(Key::Character("p")) {
+                    self.state.go_to(Page::Plugins);
+                }
+
                 if event.key_pressed(Key::Character("t")) {
                     self.state.go_to(Page::TrackSelection);
                 }
@@ -406,6 +422,11 @@ impl Scene for MenuScene {
                 }
             }
             Page::Settings => {
+                if event.key_pressed(Key::Named(NamedKey::Escape)) {
+                    self.state.go_back();
+                }
+            }
+            Page::Plugins => {
                 if event.key_pressed(Key::Named(NamedKey::Escape)) {
                     self.state.go_back();
                 }

@@ -65,6 +65,31 @@ pub fn settings_ron() -> Option<PathBuf> {
     return bundled_resource_path("settings", "ron").map(PathBuf::from);
 }
 
+#[cfg(all(target_family = "unix", not(target_os = "macos")))]
+fn xdg_data() -> Option<PathBuf> {
+    env::var_os("XDG_DATA_HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+        .map(|p| p.join("neothesia"))
+        .or_else(|| home().map(|h| h.join(".local").join("share").join("neothesia")))
+}
+
+pub fn plugins_dir() -> Option<PathBuf> {
+    #[cfg(all(target_family = "unix", not(target_os = "macos")))]
+    return xdg_data().map(|p| p.join("plugins"));
+
+    #[cfg(target_os = "windows")]
+    return exe_dir_file("plugins");
+
+    #[cfg(target_os = "macos")]
+    return home().map(|h| {
+        h.join("Library")
+            .join("Application Support")
+            .join("neothesia")
+            .join("plugins")
+    });
+}
+
 /// File next to the executable
 #[cfg(target_os = "windows")]
 fn exe_dir_file(name: &str) -> Option<PathBuf> {

@@ -22,6 +22,7 @@ pub struct Context {
 
     pub output_manager: OutputManager,
     pub input_manager: InputManager,
+    pub plugin_manager: neothesia_plugin_host::PluginManager,
     pub config: Config,
 
     pub proxy: EventLoopProxy<NeothesiaEvent>,
@@ -53,6 +54,10 @@ impl Context {
         );
 
         let config = Config::new();
+        let plugin_manager = neothesia_plugin_host::PluginManager::new(
+            neothesia_core::utils::resources::plugins_dir(),
+            env!("CARGO_PKG_VERSION"),
+        );
 
         let text_renderer_factory = TextRendererFactory::new(&gpu);
         let quad_renderer_factory = QuadRendererFactory::new(&gpu, &transform_uniform);
@@ -68,6 +73,7 @@ impl Context {
 
             output_manager: Default::default(),
             input_manager: InputManager::new(proxy.clone()),
+            plugin_manager,
             config,
             proxy,
             frame_timestamp: std::time::Instant::now(),

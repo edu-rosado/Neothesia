@@ -18,6 +18,8 @@ export default defineConfig({
           { text: "Shortcuts", link: "/pages/shortcuts" },
           { text: "Customization", link: "/pages/customization" },
           { text: "Video Encoding", link: "/pages/video-encoding" },
+          { text: "Plugins", link: "/pages/plugins" },
+          { text: "Plugin Development", link: "/pages/plugin-development" },
         ],
       },
     ],

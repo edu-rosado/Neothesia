@@ -16,3 +16,4 @@
 | **Tab**        | Open file select dialog |
 | **Left/Right** | Change output           |
 | **Enter**      | Start playing           |
+| **P**          | Open the plugins page   |

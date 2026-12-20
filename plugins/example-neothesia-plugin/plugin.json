@@ -1,0 +1,12 @@
+{
+  "format": "neothesia-plugin",
+  "manifest_version": 1,
+  "id": "neothesia.example-plugin",
+  "name": "Example Plugin",
+  "version": "0.1.0",
+  "description": "Reference plugin that verifies the Neothesia plugin loading pipeline.",
+  "authors": ["Neothesia contributors"],
+  "api_version": 1,
+  "wasm": "neothesia_example_plugin.wasm",
+  "permissions": []
+}

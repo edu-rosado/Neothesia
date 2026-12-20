@@ -20,6 +20,7 @@ wgpu.workspace = true
 wgpu-jumpstart.workspace = true
 neothesia-core.workspace = true
 neothesia-image.workspace = true
+neothesia-plugin-host.workspace = true
 midi-file.workspace = true
 midi-io.workspace = true
 nuon.workspace = true

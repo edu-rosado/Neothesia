@@ -23,6 +23,9 @@ pub struct UiState {
 
     pub range_detection: RangeDetection,
     pub keyboard_size: KeyboardSize,
+    pub plugin_status: Option<String>,
+    pub plugin_installing: bool,
+    pub plugin_pending_uninstall: Option<String>,
 
     page_stack: VecDeque<Page>,
 }
@@ -43,6 +46,9 @@ impl UiState {
             page_stack,
             range_detection: RangeDetection::default(),
             keyboard_size: KeyboardSize::from_range(ctx.config.piano_range()),
+            plugin_status: None,
+            plugin_installing: false,
+            plugin_pending_uninstall: None,
         }
     }
 
@@ -116,6 +122,7 @@ pub enum Page {
     Exit,
     Main,
     Settings,
+    Plugins,
     TrackSelection,
 }
 

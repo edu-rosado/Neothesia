@@ -146,6 +146,22 @@ impl Neothesia {
     ) {
         match event {
             NeothesiaEvent::Play(song) => {
+                let song_summary = neothesia_plugin_host::api::SongSummary {
+                    name: song.file.name.clone(),
+                    track_count: song.file.tracks.len(),
+                    note_count: song.file.tracks.iter().map(|track| track.notes.len()).sum(),
+                    duration_ms: song
+                        .file
+                        .tracks
+                        .iter()
+                        .flat_map(|track| track.notes.iter())
+                        .map(|note| note.end.as_millis() as u64)
+                        .max()
+                        .unwrap_or_default(),
+                };
+                self.context.plugin_manager.dispatch_event(
+                    &neothesia_plugin_host::api::PluginEvent::SongLoaded { song: song_summary },
+                );
                 let to = playing_scene::PlayingScene::new(&mut self.context, song);
                 self.game_scene = Box::new(to);
             }

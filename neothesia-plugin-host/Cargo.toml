@@ -1,0 +1,13 @@
+[package]
+name = "neothesia-plugin-host"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+log.workspace = true
+serde = { workspace = true, features = ["serde_derive"] }
+serde_json.workspace = true
+zip.workspace = true
+extism.workspace = true
+neothesia-plugin-api.workspace = true

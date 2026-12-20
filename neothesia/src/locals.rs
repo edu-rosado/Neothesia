@@ -64,6 +64,15 @@ pub mod menu {
         }
     }
 
+    pub fn plugins() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Wtyczki".into(),
+            "de" => "Plugins".into(),
+            "zh" => "插件".into(),
+            _ => "Plugins".into(),
+        }
+    }
+
     pub fn exit() -> String {
         match LOCAL.as_str() {
             "pl" => "Wyjdź".into(),
