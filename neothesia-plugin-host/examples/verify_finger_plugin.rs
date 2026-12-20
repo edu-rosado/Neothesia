@@ -8,8 +8,8 @@ use neothesia_plugin_host::{
     PluginHostRequest, PluginManager,
     api::{
         KeyboardInput, NoteGeometry, NoteHit, PlaybackFrame, PluginEvent, PluginExportResult,
-        PluginImportResult, PluginMouseButton, PluginNote, PluginTrack, PointerInput, PointerPhase,
-        SongSummary, VisibleNote,
+        PluginIcon, PluginImportResult, PluginMouseButton, PluginNote, PluginTrack, PointerInput,
+        PointerPhase, SongSummary, VisibleNote,
     },
     install_package,
 };
@@ -46,6 +46,10 @@ fn main() {
 
     let mut manager = PluginManager::new(Some(plugins_dir), "finger-plugin-verify");
     manager.set_enabled(&manifest.id, true).unwrap();
+    let top_bar_buttons = manager.top_bar_buttons();
+    assert_eq!(top_bar_buttons.len(), 1);
+    assert_eq!(top_bar_buttons[0].label, "");
+    assert_eq!(top_bar_buttons[0].icon, Some(PluginIcon::Fingerprint));
 
     let song = song();
     manager.dispatch_event(&PluginEvent::SongSelected { song: song.clone() });
