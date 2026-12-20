@@ -72,9 +72,9 @@ Example:
   "id": "neothesia.example-plugin",
   "name": "Example Plugin",
   "version": "0.1.0",
-  "description": "Reference plugin for API v4.",
+  "description": "Reference plugin for API v5.",
   "authors": ["Neothesia contributors"],
-  "api_version": 4,
+  "api_version": 5,
   "wasm": "neothesia_example_plugin.wasm",
   "permissions": [
     "song.read",
@@ -103,7 +103,7 @@ Field rules:
 | `version` | Human-readable plugin version |
 | `description` | Optional display text |
 | `authors` | Optional array of names or contact strings |
-| `api_version` | `1`, `2`, `3`, or `4`; older plugins remain loadable subject to their original capability model |
+| `api_version` | `1` through `5`; older plugins remain loadable subject to their original capability model |
 | `wasm` | A plain `.wasm` file name in the package root; directories are not allowed |
 | `permissions` | Zero or more known permission strings, without duplicates. API v1 must not declare permissions. Permissions may not come from a newer API than the manifest declares. |
 
@@ -302,14 +302,32 @@ Sent only to the plugin that registered the clicked badge. It contains `song_key
 
 ### `set_overlay`
 
-Requires `waterfall.overlay`. Atomically replaces the plugin's waterfall overlay. Supported commands:
+Requires `waterfall.overlay`. Atomically replaces the plugin's ordinary waterfall overlay. This plane is intended for persistent visual annotations such as note labels, markers, and dots. Supported commands:
 
 - `rect`: rounded rectangle in logical viewport coordinates;
 - `text`: text laid out inside a logical rectangle with horizontal/vertical alignment. API v4 adds an optional `wrap` flag; when true, the host word-wraps text to the rectangle width.
 
-Colors are RGBA byte arrays. Rectangles are rendered before text; ordering is preserved within each kind. There is no z-index API in v4, so plugins should avoid relying on overlapping independent text layers.
+Colors are RGBA byte arrays. Rectangles are rendered before text within the plane; ordering is preserved within each kind.
 
 Limits are intentionally small: at most 512 overlay commands per update and 1,536 characters per text command. Coordinates and sizes must be finite.
+
+### `set_ui_overlay`
+
+Requires `waterfall.overlay`. API v5 atomically replaces a second, higher waterfall overlay plane intended for temporary interactive chrome: menus, popups, dialogs, and editing controls.
+
+The compositing contract is:
+
+1. ordinary overlay rectangles from all plugins;
+2. ordinary overlay text from all plugins;
+3. UI overlay rectangles from all plugins;
+4. UI overlay text from all plugins;
+5. host-rendered editing carets for the corresponding plane.
+
+Consequently, a UI popup background can cover note labels emitted by another plugin, while text within each plane remains above that plane's background rectangles. This is deliberately not a general z-index system. Plugins should use the UI plane only while temporary UI is open and should not use it to make persistent annotations permanently obscure other plugins.
+
+API v5 also adds an optional `caret` object to `text` commands. It contains a UTF-8 `byte_index` and RGBA `color`. The host computes the shaped, word-wrapped caret position, including multiline text, and renders a thin blinking vertical caret. The byte index must be within the text and on a UTF-8 character boundary. Plugins should render only the source text itself; do not insert a caret glyph into the string.
+
+The same size and validation limits as `set_overlay` apply.
 
 ### `set_note_label_overrides`
 
@@ -460,7 +478,7 @@ cargo run -p neothesia-plugin-host --example run_plugin_package -- \
   target/neothesia-example-plugin.zip
 ```
 
-A successful run prints that the plugin is active. For the API v4 reference plugin it also reports top-bar registration, track badge state, host request generation, overlay commands produced by synthetic frame events, and song data saved by a synthetic note click.
+A successful run prints that the plugin is active. For the API v5 reference plugin it also reports top-bar registration, track badge state, host request generation, overlay commands produced by synthetic frame events, and song data saved by a synthetic note click.
 
 ## Creating a new Rust plugin
 

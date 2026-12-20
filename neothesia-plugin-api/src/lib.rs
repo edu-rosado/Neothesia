@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 pub const PLUGIN_MANIFEST_FORMAT: &str = "neothesia-plugin";
 pub const PLUGIN_MANIFEST_VERSION: u32 = 1;
 pub const MIN_PLUGIN_API_VERSION: u32 = 1;
-pub const PLUGIN_API_VERSION: u32 = 4;
+pub const PLUGIN_API_VERSION: u32 = 5;
 
 pub const PLUGIN_INIT_EXPORT: &str = "neothesia_plugin_init";
 pub const PLUGIN_SHUTDOWN_EXPORT: &str = "neothesia_plugin_shutdown";
@@ -464,6 +464,15 @@ pub enum OverlayAlign {
     End,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct OverlayCaret {
+    /// Byte index into the accompanying text. It must be a UTF-8 character boundary.
+    /// Newlines are interpreted as logical line separators when the host positions the caret.
+    pub byte_index: usize,
+    /// RGBA color used for the thin blinking caret.
+    pub color: [u8; 4],
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum OverlayCommand {
@@ -492,6 +501,10 @@ pub enum OverlayCommand {
         vertical_align: OverlayAlign,
         #[serde(default)]
         wrap: bool,
+        /// Optional host-rendered text-editing caret. API v5 renders this as a thin
+        /// blinking vertical line at the correct shaped and wrapped text position.
+        #[serde(default)]
+        caret: Option<OverlayCaret>,
     },
 }
 
@@ -522,9 +535,16 @@ pub enum PluginAction {
     ShowStatus {
         message: String,
     },
-    /// Atomically replace this plugin's waterfall overlay for subsequent frames.
+    /// Atomically replace this plugin's ordinary waterfall overlay for subsequent frames.
     /// Rectangles are rendered before text; within each kind, command order is preserved.
     SetOverlay {
+        commands: Vec<OverlayCommand>,
+    },
+    /// Atomically replace this plugin's temporary waterfall UI overlay. API v5 renders
+    /// this plane after all ordinary overlays, allowing plugin menus and popups to cover
+    /// note annotations from other plugins. Use it only for interactive chrome such as
+    /// menus, dialogs, popups, and editing controls.
+    SetUiOverlay {
         commands: Vec<OverlayCommand>,
     },
     /// Declare which visible note heads are occupied by plugin-rendered labels.

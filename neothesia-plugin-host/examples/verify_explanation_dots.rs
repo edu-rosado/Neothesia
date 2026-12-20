@@ -49,6 +49,7 @@ fn main() {
     manager.dispatch_event(&PluginEvent::SongLoaded { song: song.clone() });
     dispatch_frame(&mut manager);
     assert_eq!(manager.overlay_commands().len(), 0);
+    assert_eq!(manager.ui_overlay_commands().len(), 0);
 
     // Enable creation mode through the first menu row. Unlike finger labeling,
     // this must not ask the host to pause playback.
@@ -70,7 +71,10 @@ fn main() {
     let consumed = pointer_click(&mut manager, 600.0, 250.0, DOT_TIME_NS);
     assert!(consumed, "creation click should be consumed");
     dispatch_frame(&mut manager);
-    assert!(!manager.overlay_commands().is_empty());
+    assert!(
+        !manager.ui_overlay_commands().is_empty(),
+        "editor popup should use the high-priority UI overlay plane"
+    );
     assert!(
         manager
             .load_song_data(&manifest.id, SONG_KEY)
@@ -80,6 +84,13 @@ fn main() {
     );
 
     type_text(&mut manager, "hello");
+    assert!(
+        manager.ui_overlay_commands().iter().any(|command| matches!(
+            command,
+            neothesia_plugin_host::api::OverlayCommand::Text { caret: Some(_), .. }
+        )),
+        "editor text should carry a host-rendered caret"
+    );
     key(&mut manager, "space", Some(" "), PointerPhase::Pressed);
     key(&mut manager, "space", Some(" "), PointerPhase::Released);
     type_text(&mut manager, "world");
@@ -95,6 +106,10 @@ fn main() {
     // The two-second dot is at y=176 in the synthetic 1-second, 400 px/s frame.
     dispatch_frame(&mut manager);
     assert!(manager.overlay_commands().len() >= 3);
+    assert!(
+        manager.ui_overlay_commands().is_empty(),
+        "dots themselves should remain in the ordinary content overlay plane"
+    );
     let consumed = pointer_click(&mut manager, 1263.0, 176.0, 0);
     assert!(consumed, "dot click should be consumed");
 
@@ -186,7 +201,10 @@ fn main() {
         },
     });
     dispatch_frame(&mut manager);
-    assert!(!manager.overlay_commands().is_empty());
+    assert!(
+        !manager.ui_overlay_commands().is_empty(),
+        "import confirmation should use the high-priority UI overlay plane"
+    );
 
     // Matching-hash import dialog places Import at approximately (807,336).
     let consumed = pointer_click(&mut manager, 807.0, 336.0, 0);

@@ -454,8 +454,13 @@ impl Scene for PlayingScene {
 
         self.dispatch_plugin_frame(ctx, time);
         let overlay_commands = ctx.plugin_manager.overlay_commands();
-        self.plugin_overlay
-            .update(ctx, &overlay_commands, self.keyboard.pos().y);
+        let ui_overlay_commands = ctx.plugin_manager.ui_overlay_commands();
+        self.plugin_overlay.update(
+            ctx,
+            &overlay_commands,
+            &ui_overlay_commands,
+            self.keyboard.pos().y,
+        );
 
         if ctx.config.chord_identifier() {
             nuon::label()

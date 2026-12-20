@@ -108,6 +108,7 @@ struct PluginEntry {
     runtime: Option<PluginRuntime>,
     error: Option<String>,
     overlay: Vec<OverlayCommand>,
+    ui_overlay: Vec<OverlayCommand>,
     note_label_overrides: Vec<neothesia_plugin_api::NoteLabelOverride>,
     top_bar_buttons: Vec<RegisteredTopBarButton>,
     top_bar_expanded: bool,
@@ -245,14 +246,24 @@ impl PluginManager {
             .any(|entry| entry.active() && entry.top_bar_expanded)
     }
 
-    /// Current waterfall overlay commands in deterministic plugin order.
+    /// Current ordinary waterfall overlay commands in deterministic plugin order.
     /// Rectangles and text retain their relative order within their own kinds;
-    /// the renderer intentionally draws rectangles below text.
+    /// the renderer intentionally draws rectangles below text within a plane.
     pub fn overlay_commands(&self) -> Vec<OverlayCommand> {
         self.plugins
             .iter()
             .filter(|entry| entry.active() && entry.has_permission(permissions::WATERFALL_OVERLAY))
             .flat_map(|entry| entry.overlay.iter().cloned())
+            .collect()
+    }
+
+    /// Current high-priority waterfall UI commands in deterministic plugin order.
+    /// This plane is rendered after all ordinary overlays from all plugins.
+    pub fn ui_overlay_commands(&self) -> Vec<OverlayCommand> {
+        self.plugins
+            .iter()
+            .filter(|entry| entry.active() && entry.has_permission(permissions::WATERFALL_OVERLAY))
+            .flat_map(|entry| entry.ui_overlay.iter().cloned())
             .collect()
     }
 
@@ -414,6 +425,7 @@ impl PluginManager {
                         runtime: None,
                         error: None,
                         overlay: Vec::new(),
+                        ui_overlay: Vec::new(),
                         note_label_overrides: Vec::new(),
                         top_bar_buttons: Vec::new(),
                         top_bar_expanded: false,
@@ -536,6 +548,7 @@ impl PluginManager {
             // likewise transient plugin UI state rather than a persistent preference.
             for entry in &mut self.plugins {
                 entry.overlay.clear();
+                entry.ui_overlay.clear();
                 entry.note_label_overrides.clear();
                 entry.top_bar_expanded = false;
             }
@@ -716,6 +729,7 @@ impl PluginManager {
         self.plugins[index].error = None;
         self.plugins[index].runtime = None;
         self.plugins[index].overlay.clear();
+        self.plugins[index].ui_overlay.clear();
         self.plugins[index].note_label_overrides.clear();
         self.plugins[index].top_bar_buttons.clear();
         self.plugins[index].top_bar_expanded = false;
@@ -738,6 +752,7 @@ impl PluginManager {
         // Dropping the runtime invokes the plugin's optional shutdown export.
         self.plugins[index].runtime = None;
         self.plugins[index].overlay.clear();
+        self.plugins[index].ui_overlay.clear();
         self.plugins[index].note_label_overrides.clear();
         self.plugins[index].top_bar_buttons.clear();
         self.plugins[index].top_bar_expanded = false;
@@ -752,6 +767,7 @@ impl PluginManager {
         self.plugins[index].error = Some(message);
         self.plugins[index].runtime = None;
         self.plugins[index].overlay.clear();
+        self.plugins[index].ui_overlay.clear();
         self.plugins[index].note_label_overrides.clear();
         self.plugins[index].top_bar_buttons.clear();
         self.plugins[index].top_bar_expanded = false;
@@ -789,6 +805,9 @@ impl PluginManager {
                 }
                 PluginAction::SetOverlay { commands } => {
                     self.plugins[index].overlay = commands;
+                }
+                PluginAction::SetUiOverlay { commands } => {
+                    self.plugins[index].ui_overlay = commands;
                 }
                 PluginAction::SetNoteLabelOverrides { notes } => {
                     self.plugins[index].note_label_overrides = notes;
@@ -972,10 +991,10 @@ impl Drop for PluginManager {
 fn validate_action(entry: &PluginEntry, action: &PluginAction) -> Result<(), String> {
     match action {
         PluginAction::Log { .. } | PluginAction::ShowStatus { .. } => Ok(()),
-        PluginAction::SetOverlay { commands } => {
+        PluginAction::SetOverlay { commands } | PluginAction::SetUiOverlay { commands } => {
             if !entry.has_permission(permissions::WATERFALL_OVERLAY) {
                 return Err(format!(
-                    "SetOverlay requires the {} permission",
+                    "overlay actions require the {} permission",
                     permissions::WATERFALL_OVERLAY
                 ));
             }
@@ -1255,6 +1274,7 @@ fn validate_overlay_command(command: &OverlayCommand) -> Result<(), String> {
             height,
             text,
             font_size,
+            caret,
             ..
         } => {
             finite(*x, "x")?;
@@ -1268,6 +1288,13 @@ fn validate_overlay_command(command: &OverlayCommand) -> Result<(), String> {
                 return Err(format!(
                     "overlay text exceeds the {MAX_OVERLAY_TEXT_CHARS} character limit"
                 ));
+            }
+            if let Some(caret) = caret
+                && (caret.byte_index > text.len() || !text.is_char_boundary(caret.byte_index))
+            {
+                return Err(
+                    "overlay caret byte index must be a UTF-8 boundary within the text".into(),
+                );
             }
         }
     }
@@ -1317,6 +1344,7 @@ mod tests {
             runtime: None,
             error: None,
             overlay: Vec::new(),
+            ui_overlay: Vec::new(),
             note_label_overrides: Vec::new(),
             top_bar_buttons: Vec::new(),
             top_bar_expanded: false,
@@ -1334,7 +1362,14 @@ mod tests {
             }"#,
         )
         .unwrap();
-        assert!(matches!(command, OverlayCommand::Text { wrap: false, .. }));
+        assert!(matches!(
+            command,
+            OverlayCommand::Text {
+                wrap: false,
+                caret: None,
+                ..
+            }
+        ));
 
         let pointer: neothesia_plugin_api::PointerInput = serde_json::from_str(
             r#"{
@@ -1347,6 +1382,22 @@ mod tests {
         )
         .unwrap();
         assert_eq!(pointer.waterfall_time_ns, 0);
+    }
+
+    fn valid_caret_text() -> OverlayCommand {
+        OverlayCommand::Text {
+            x: 0.0,
+            y: 0.0,
+            width: 10.0,
+            height: 10.0,
+            text: "hé".into(),
+            font_size: 12.0,
+            color: [255; 4],
+            horizontal_align: OverlayAlign::Start,
+            vertical_align: OverlayAlign::Start,
+            wrap: true,
+            caret: None,
+        }
     }
 
     #[test]
@@ -1362,6 +1413,7 @@ mod tests {
             horizontal_align: OverlayAlign::Center,
             vertical_align: OverlayAlign::Center,
             wrap: false,
+            caret: None,
         };
 
         assert!(
@@ -1377,10 +1429,72 @@ mod tests {
             validate_action(
                 &entry(&[permissions::WATERFALL_OVERLAY]),
                 &PluginAction::SetOverlay {
+                    commands: vec![command.clone()],
+                },
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_action(
+                &entry(&[]),
+                &PluginAction::SetUiOverlay {
+                    commands: vec![command.clone()],
+                },
+            )
+            .is_err()
+        );
+        assert!(
+            validate_action(
+                &entry(&[permissions::WATERFALL_OVERLAY]),
+                &PluginAction::SetUiOverlay {
                     commands: vec![command],
                 },
             )
             .is_ok()
+        );
+
+        let valid_caret = OverlayCommand::Text {
+            x: 0.0,
+            y: 0.0,
+            width: 10.0,
+            height: 10.0,
+            text: "hé".into(),
+            font_size: 12.0,
+            color: [255; 4],
+            horizontal_align: OverlayAlign::Start,
+            vertical_align: OverlayAlign::Start,
+            wrap: true,
+            caret: Some(neothesia_plugin_api::OverlayCaret {
+                byte_index: 3,
+                color: [255; 4],
+            }),
+        };
+        assert!(
+            validate_action(
+                &entry(&[permissions::WATERFALL_OVERLAY]),
+                &PluginAction::SetUiOverlay {
+                    commands: vec![valid_caret],
+                },
+            )
+            .is_ok()
+        );
+
+        let mut invalid_caret = valid_caret_text();
+        if let OverlayCommand::Text { caret, .. } = &mut invalid_caret {
+            *caret = Some(neothesia_plugin_api::OverlayCaret {
+                byte_index: 2,
+                color: [255; 4],
+            });
+        }
+        assert!(
+            validate_action(
+                &entry(&[permissions::WATERFALL_OVERLAY]),
+                &PluginAction::SetUiOverlay {
+                    commands: vec![invalid_caret],
+                },
+            )
+            .is_err(),
+            "byte index 2 is inside the two-byte é glyph"
         );
 
         let invalid = OverlayCommand::Rect {

@@ -107,13 +107,15 @@ impl TextRenderer {
         });
     }
 
+    /// Queue a buffer using alignment inside `rect`, returning the logical position
+    /// at which the shaped text origin was placed.
     pub fn queue_buffer_auto_layout(
         &mut self,
         rect: Rect,
         horizontal: TextAlign,
         vertical: TextAlign,
         buffer: glyphon::Buffer,
-    ) {
+    ) -> (f32, f32) {
         let (text_w, text_h) = Self::measure(&buffer);
 
         let origin = rect.origin;
@@ -133,6 +135,8 @@ impl TextRenderer {
                 bottom: (origin.y + rect.height()) as i32,
             },
         );
+
+        (x, y)
     }
 
     pub fn queue_icon(&mut self, x: f32, y: f32, size: f32, icon: &str, color: cosmic_text::Color) {
