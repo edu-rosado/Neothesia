@@ -73,6 +73,7 @@ pub struct SettingsRow<'a> {
     icon_font_family: &'static str,
     icon_color: Color,
     width: f32,
+    text_right_padding: f32,
     #[allow(clippy::type_complexity)]
     body: Box<dyn FnOnce(&mut Ui, f32, f32) + 'a>,
 }
@@ -92,6 +93,7 @@ impl<'a> SettingsRow<'a> {
             icon_font_family: "bootstrap-icons",
             icon_color: Color::WHITE,
             width: 0.0,
+            text_right_padding: 0.0,
             body: Box::new(|_, _, _| {}),
         }
     }
@@ -123,6 +125,11 @@ impl<'a> SettingsRow<'a> {
 
     pub fn icon_color(mut self, color: impl Into<Color>) -> Self {
         self.icon_color = color.into();
+        self
+    }
+
+    pub fn text_right_padding(mut self, padding: f32) -> Self {
+        self.text_right_padding = padding.max(0.0);
         self
     }
 
@@ -166,13 +173,15 @@ impl<'a> SettingsRow<'a> {
                 text_x = tile_size + tile_gap;
             }
 
+            let text_w = (row_inner_w - text_x - self.text_right_padding).max(0.0);
+
             if self.subtitle.is_empty() {
                 nuon::label()
                     .x(text_x)
                     .text(self.title)
                     .text_justify(nuon::TextAlign::Start)
                     .font_size(title_h)
-                    .size(row_inner_w - text_x, row_h)
+                    .size(text_w, row_h)
                     .build(ui);
             } else {
                 let gap = 5.0;
@@ -185,7 +194,7 @@ impl<'a> SettingsRow<'a> {
                     .text(self.title)
                     .text_justify(nuon::TextAlign::Start)
                     .font_size(title_h)
-                    .size(row_inner_w - text_x, title_h)
+                    .size(text_w, title_h)
                     .build(ui);
                 nuon::label()
                     .x(text_x)
@@ -194,7 +203,7 @@ impl<'a> SettingsRow<'a> {
                     .color([1.0, 1.0, 1.0, 0.5])
                     .text_justify(nuon::TextAlign::Start)
                     .font_size(subtitle_h)
-                    .size(row_inner_w - text_x, subtitle_h)
+                    .size(text_w, subtitle_h)
                     .build(ui);
             }
 

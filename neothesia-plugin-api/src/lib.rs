@@ -501,6 +501,12 @@ pub struct NoteLabelOverride {
     pub height: f32,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginIcon {
+    Fingerprint,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PluginAction {
@@ -529,6 +535,8 @@ pub enum PluginAction {
     RegisterTopBarButton {
         button_id: String,
         label: String,
+        #[serde(default)]
+        icon: Option<PluginIcon>,
     },
     UnregisterTopBarButton {
         button_id: String,

@@ -44,6 +44,7 @@ fn plugin_row(
         .icon(icons::gear_fill_icon())
         .title(&plugin.name)
         .subtitle(subtitle)
+        .text_right_padding(90.0)
         .body(|ui, row_w, row_h| {
             let toggle_w = 36.0;
             let toggle_h = 20.0;
@@ -182,7 +183,7 @@ impl MenuScene {
                 nuon::translate().y(45.0).add_to_current(ui);
 
                 nuon::label()
-                    .text("Only install plugins from sources you trust. Plugin API v1 runs plugins in a WebAssembly sandbox without filesystem or network access.")
+                    .text("Only install plugins from sources you trust. Plugins run in a WebAssembly sandbox without direct filesystem or network access.")
                     .color([1.0, 1.0, 1.0, 0.65])
                     .size(body_w, 42.0)
                     .font_size(13.0)
@@ -251,23 +252,12 @@ impl MenuScene {
                                 spacer(ui);
                             }
 
-                            let mut subtitle = format!(
+                            let subtitle = format!(
                                 "API {} • {} • v{}",
                                 plugin.api_version,
                                 plugin.status.label(),
                                 plugin.version
                             );
-                            if !plugin.permissions.is_empty() {
-                                subtitle.push_str(&format!(
-                                    " • permissions: {}",
-                                    plugin.permissions.join(", ")
-                                ));
-                            }
-                            if let Some(description) = &plugin.description {
-                                subtitle.push_str(" • ");
-                                subtitle.push_str(description);
-                            }
-
                             match plugin_row(ui, rows, plugin, subtitle) {
                                 PluginRowAction::Toggle => {
                                     if let Err(err) =

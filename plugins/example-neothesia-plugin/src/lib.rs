@@ -25,6 +25,7 @@ pub fn neothesia_plugin_init(input: String) -> FnResult<String> {
         PluginAction::RegisterTopBarButton {
             button_id: "toggle-overlay".into(),
             label: "Example".into(),
+            icon: None,
         },
         PluginAction::ShowStatus {
             message: "Example plugin loaded".into(),

@@ -330,7 +330,9 @@ The data belongs to the plugin and song identity. Plugins cannot choose arbitrar
 
 ### `register_top_bar_button` / `unregister_top_bar_button`
 
-Requires `ui.top_bar`. Registers a small text button in the playing-scene top bar. Button IDs are plugin-local and must use lowercase ASCII letters, digits, hyphens, or underscores.
+Requires `ui.top_bar`. Registers a small button in the playing-scene top bar. Button IDs are plugin-local and must use lowercase ASCII letters, digits, hyphens, or underscores.
+
+A button normally has a text label. It may instead specify one of the host-supported `PluginIcon` values; when the label is empty and an icon is present, the host renders a compact icon-only button. Currently the only supported icon is `fingerprint`. Every button must have either a non-empty label or an icon.
 
 Current limits:
 
@@ -338,7 +340,7 @@ Current limits:
 - labels at most 16 characters;
 - the host may omit buttons if the window is too narrow.
 
-Re-registering an existing button ID updates its label. Plugins can use this for simple active-state indication.
+Re-registering an existing button ID updates its label and icon. Plugins can use this for simple active-state indication.
 
 ### `set_top_bar_expanded`
 

@@ -52,6 +52,10 @@ pub fn record_stop_icon() -> &'static str {
     "\u{f591}"
 }
 
+pub fn fingerprint_icon() -> &'static str {
+    "\u{F671}"
+}
+
 pub fn trash_icon() -> &'static str {
     "\u{F5DD}"
 }

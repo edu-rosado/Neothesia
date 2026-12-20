@@ -10,8 +10,8 @@ use neothesia_plugin_api::{
     MAX_FILE_FILTER_NAME_CHARS, MAX_NOTE_LABEL_OVERRIDES, MAX_OVERLAY_COMMANDS,
     MAX_OVERLAY_TEXT_CHARS, MAX_PLUGIN_FILE_BYTES, MAX_SONG_KEY_CHARS,
     MAX_TOP_BAR_BUTTON_LABEL_CHARS, MAX_TOP_BAR_BUTTONS_PER_PLUGIN, MAX_TRACK_BADGE_LABEL_CHARS,
-    MAX_TRACK_BADGES_PER_PLUGIN, OverlayCommand, PluginAction, PluginEvent, PluginLogLevel,
-    PluginManifest, permissions, validate_ui_id,
+    MAX_TRACK_BADGES_PER_PLUGIN, OverlayCommand, PluginAction, PluginEvent, PluginIcon,
+    PluginLogLevel, PluginManifest, permissions, validate_ui_id,
 };
 use serde::{Deserialize, Serialize};
 
@@ -53,6 +53,7 @@ pub struct PluginTopBarButton {
     pub plugin_id: String,
     pub button_id: String,
     pub label: String,
+    pub icon: Option<PluginIcon>,
 }
 
 #[derive(Debug, Clone)]
@@ -97,6 +98,7 @@ struct RegisteredTrackBadge {
 struct RegisteredTopBarButton {
     button_id: String,
     label: String,
+    icon: Option<PluginIcon>,
 }
 
 struct PluginEntry {
@@ -275,6 +277,7 @@ impl PluginManager {
                         plugin_id: entry.manifest.id.clone(),
                         button_id: button.button_id.clone(),
                         label: button.label.clone(),
+                        icon: button.icon,
                     })
             })
             .collect()
@@ -811,17 +814,26 @@ impl PluginManager {
                         self.push_status_message(format!("{plugin_id}: failed to save song data"));
                     }
                 }
-                PluginAction::RegisterTopBarButton { button_id, label } => {
+                PluginAction::RegisterTopBarButton {
+                    button_id,
+                    label,
+                    icon,
+                } => {
                     if let Some(existing) = self.plugins[index]
                         .top_bar_buttons
                         .iter_mut()
                         .find(|button| button.button_id == button_id)
                     {
                         existing.label = label;
+                        existing.icon = icon;
                     } else {
                         self.plugins[index]
                             .top_bar_buttons
-                            .push(RegisteredTopBarButton { button_id, label });
+                            .push(RegisteredTopBarButton {
+                                button_id,
+                                label,
+                                icon,
+                            });
                     }
                 }
                 PluginAction::UnregisterTopBarButton { button_id } => {
@@ -1011,7 +1023,11 @@ fn validate_action(entry: &PluginEntry, action: &PluginAction) -> Result<(), Str
             storage::validate_data(data).map_err(|err| err.to_string())?;
             Ok(())
         }
-        PluginAction::RegisterTopBarButton { button_id, label } => {
+        PluginAction::RegisterTopBarButton {
+            button_id,
+            label,
+            icon,
+        } => {
             if !entry.has_permission(permissions::UI_TOP_BAR) {
                 return Err(format!(
                     "RegisterTopBarButton requires the {} permission",
@@ -1019,9 +1035,12 @@ fn validate_action(entry: &PluginEntry, action: &PluginAction) -> Result<(), Str
                 ));
             }
             validate_ui_id(button_id)?;
-            if label.trim().is_empty() || label.chars().count() > MAX_TOP_BAR_BUTTON_LABEL_CHARS {
+            if label.trim().is_empty() && icon.is_none() {
+                return Err("top-bar buttons must have a label or a host-supported icon".into());
+            }
+            if label.chars().count() > MAX_TOP_BAR_BUTTON_LABEL_CHARS {
                 return Err(format!(
-                    "top-bar button labels must be non-empty and at most {MAX_TOP_BAR_BUTTON_LABEL_CHARS} characters"
+                    "top-bar button labels must be at most {MAX_TOP_BAR_BUTTON_LABEL_CHARS} characters"
                 ));
             }
             let already_registered = entry
@@ -1389,6 +1408,7 @@ mod tests {
                 &PluginAction::RegisterTopBarButton {
                     button_id: "toggle".into(),
                     label: "Toggle".into(),
+                    icon: None,
                 },
             )
             .is_err()
@@ -1399,6 +1419,7 @@ mod tests {
                 &PluginAction::RegisterTopBarButton {
                     button_id: "Toggle".into(),
                     label: "Toggle".into(),
+                    icon: None,
                 },
             )
             .is_err()
@@ -1409,9 +1430,32 @@ mod tests {
                 &PluginAction::RegisterTopBarButton {
                     button_id: "toggle".into(),
                     label: "Toggle".into(),
+                    icon: None,
                 },
             )
             .is_ok()
+        );
+        assert!(
+            validate_action(
+                &entry(&[permissions::UI_TOP_BAR]),
+                &PluginAction::RegisterTopBarButton {
+                    button_id: "icon-only".into(),
+                    label: String::new(),
+                    icon: Some(neothesia_plugin_api::PluginIcon::Fingerprint),
+                },
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_action(
+                &entry(&[permissions::UI_TOP_BAR]),
+                &PluginAction::RegisterTopBarButton {
+                    button_id: "empty".into(),
+                    label: String::new(),
+                    icon: None,
+                },
+            )
+            .is_err()
         );
     }
 
