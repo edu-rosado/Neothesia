@@ -28,6 +28,17 @@ pub trait Scene {
     fn update(&mut self, ctx: &mut Context, delta: Duration);
     fn render<'pass>(&'pass mut self, rpass: &mut wgpu_jumpstart::RenderPass<'pass>);
     fn window_event(&mut self, _ctx: &mut Context, _event: &WindowEvent) {}
+
+    /// Handle a host-level plugin request. Scenes that can satisfy the request
+    /// return true; unhandled requests are dropped rather than replayed later in
+    /// a potentially different song/scene context.
+    fn handle_plugin_host_request(
+        &mut self,
+        _ctx: &mut Context,
+        _request: neothesia_plugin_host::PluginHostRequest,
+    ) -> bool {
+        false
+    }
     fn midi_event(&mut self, _ctx: &mut Context, _channel: u8, _message: &MidiMessage) {}
 }
 

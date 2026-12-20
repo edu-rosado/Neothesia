@@ -43,6 +43,9 @@ pub fn song_summary(song: &Song) -> SongSummary {
             start_ms: note.start.as_secs_f64() * 1000.0,
             end_ms: note.end.as_secs_f64() * 1000.0,
             duration_ms: note.duration.as_secs_f64() * 1000.0,
+            start_ns: note.start.as_nanos() as u64,
+            end_ns: note.end.as_nanos() as u64,
+            duration_ns: note.duration.as_nanos() as u64,
         })
         .collect();
 
@@ -279,6 +282,19 @@ mod tests {
         .unwrap();
 
         assert_eq!((hit.track_id, hit.note_id), (1, 2));
+    }
+
+    #[test]
+    fn visible_notes_include_notes_already_crossing_the_waterfall() {
+        let layout = layout();
+        let note = note(2.0, 1.0, 60, 0);
+        let notes = vec![note];
+
+        let visible = visible_notes(&notes, &layout, 1000.0, 400.0, 1.0, 2.5);
+        assert_eq!(visible.len(), 1);
+        let geometry = visible[0].geometry;
+        assert!(geometry.y < 800.0);
+        assert!(geometry.y + geometry.height > 800.0);
     }
 
     #[test]

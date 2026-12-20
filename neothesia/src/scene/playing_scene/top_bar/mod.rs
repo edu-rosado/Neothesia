@@ -53,7 +53,7 @@ impl TopBar {
         let h = 75.0;
         let is_hovered = window_state.cursor_logical_position.y < h * 1.7;
 
-        top_bar.is_expanded = is_hovered;
+        top_bar.is_expanded = is_hovered || ctx.plugin_manager.wants_top_bar_expanded();
 
         top_bar
             .topbar_expand_animation

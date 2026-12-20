@@ -1,13 +1,15 @@
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use extism_pdk::{FnResult, json, plugin_fn};
 use neothesia_plugin_api::{
-    OverlayAlign, OverlayCommand, PluginAction, PluginCallResponse, PluginEvent, PluginHostInfo,
-    PluginLogLevel, PluginMouseButton, PointerPhase,
+    OverlayAlign, OverlayCommand, PluginAction, PluginCallResponse, PluginEvent,
+    PluginExportResult, PluginHostInfo, PluginImportResult, PluginLogLevel, PluginMouseButton,
+    PointerPhase,
 };
 
 static SHOW_OVERLAY: AtomicBool = AtomicBool::new(true);
 static NOTE_CLICKS: AtomicU64 = AtomicU64::new(0);
+static BADGE_STATE: AtomicUsize = AtomicUsize::new(0);
 
 #[plugin_fn]
 pub fn neothesia_plugin_init(input: String) -> FnResult<String> {
@@ -33,8 +35,28 @@ pub fn neothesia_plugin_init(input: String) -> FnResult<String> {
 #[plugin_fn]
 pub fn neothesia_plugin_event(input: String) -> FnResult<String> {
     let event: PluginEvent = json::from_str(&input)?;
-    let actions = match event {
-        PluginEvent::PluginEnabled => Vec::new(),
+    let (actions, consume_input) = match event {
+        PluginEvent::PluginEnabled => (Vec::new(), false),
+        PluginEvent::SongSelected { song } => {
+            let mut actions = vec![
+                PluginAction::Log {
+                    level: PluginLogLevel::Info,
+                    message: format!("song selected in menu: {}", song.name),
+                },
+                PluginAction::ClearTrackBadges,
+            ];
+            if let Some(track) = song.tracks.iter().find(|track| track.has_other_than_drums) {
+                actions.push(PluginAction::SetTrackBadge {
+                    song_key: song.song_key,
+                    track_id: track.track_id,
+                    badge_id: "example-hand".into(),
+                    label: "?".into(),
+                    color: [80, 80, 88],
+                });
+            }
+            BADGE_STATE.store(0, Ordering::Relaxed);
+            (actions, false)
+        }
         PluginEvent::SongLoaded { song } => {
             let clicks = song
                 .plugin_data
@@ -45,28 +67,35 @@ pub fn neothesia_plugin_event(input: String) -> FnResult<String> {
             NOTE_CLICKS.store(clicks, Ordering::Relaxed);
 
             let storage = song.plugin_data.unwrap_or_else(|| "none".into());
+            (
+                vec![
+                    PluginAction::Log {
+                        level: PluginLogLevel::Info,
+                        message: format!(
+                            "song loaded: {} ({} tracks, {} notes, key {}, stored data: {})",
+                            song.name, song.track_count, song.note_count, song.song_key, storage
+                        ),
+                    },
+                    PluginAction::ShowStatus {
+                        message: format!("Example plugin saw song: {}", song.name),
+                    },
+                ],
+                false,
+            )
+        }
+        PluginEvent::SongUnloaded { song_key } => (
             vec![
                 PluginAction::Log {
                     level: PluginLogLevel::Info,
-                    message: format!(
-                        "song loaded: {} ({} tracks, {} notes, key {}, stored data: {})",
-                        song.name, song.track_count, song.note_count, song.song_key, storage
-                    ),
+                    message: format!("song unloaded: {song_key}"),
                 },
-                PluginAction::ShowStatus {
-                    message: format!("Example plugin saw song: {}", song.name),
+                PluginAction::SetOverlay {
+                    commands: Vec::new(),
                 },
-            ]
-        }
-        PluginEvent::SongUnloaded { song_key } => vec![
-            PluginAction::Log {
-                level: PluginLogLevel::Info,
-                message: format!("song unloaded: {song_key}"),
-            },
-            PluginAction::SetOverlay {
-                commands: Vec::new(),
-            },
-        ],
+                PluginAction::ClearTrackBadges,
+            ],
+            false,
+        ),
         PluginEvent::PlaybackFrame { frame } => {
             if !SHOW_OVERLAY.load(Ordering::Relaxed) {
                 return respond(vec![PluginAction::SetOverlay {
@@ -109,7 +138,7 @@ pub fn neothesia_plugin_event(input: String) -> FnResult<String> {
                 });
             }
 
-            vec![PluginAction::SetOverlay { commands }]
+            (vec![PluginAction::SetOverlay { commands }], false)
         }
         PluginEvent::PointerInput { pointer } => {
             if pointer.phase != PointerPhase::Pressed || pointer.button != PluginMouseButton::Left {
@@ -125,34 +154,122 @@ pub fn neothesia_plugin_event(input: String) -> FnResult<String> {
                 "{{\"example_note_clicks\":{clicks},\"last_note\":{{\"track_id\":{},\"note_id\":{},\"note\":{}}}}}",
                 note.track_id, note.note_id, note.note
             );
-            vec![
-                PluginAction::SaveSongData { data },
-                PluginAction::ShowStatus {
-                    message: format!(
-                        "clicked note {} (track {}, id {})",
-                        note.note, note.track_id, note.note_id
-                    ),
-                },
-            ]
+            (
+                vec![
+                    PluginAction::SaveSongData { data },
+                    PluginAction::ShowStatus {
+                        message: format!(
+                            "clicked note {} (track {}, id {})",
+                            note.note, note.track_id, note.note_id
+                        ),
+                    },
+                ],
+                false,
+            )
+        }
+        PluginEvent::KeyboardInput { input } => {
+            if input.phase != PointerPhase::Pressed || !input.ctrl || !input.shift {
+                return respond(Vec::new());
+            }
+
+            match input.key.as_str() {
+                "p" => (
+                    vec![
+                        PluginAction::PausePlayback,
+                        PluginAction::ShowStatus {
+                            message: "example plugin requested pause".into(),
+                        },
+                    ],
+                    true,
+                ),
+                "e" => (
+                    vec![PluginAction::RequestExport {
+                        request_id: "example-export".into(),
+                        suggested_file_name: "example-plugin-data.json".into(),
+                        data: format!(
+                            "{{\"example_note_clicks\":{}}}",
+                            NOTE_CLICKS.load(Ordering::Relaxed)
+                        ),
+                    }],
+                    true,
+                ),
+                "i" => (
+                    vec![PluginAction::RequestImport {
+                        request_id: "example-import".into(),
+                        filter_name: "JSON".into(),
+                        extensions: vec!["json".into()],
+                    }],
+                    true,
+                ),
+                _ => (Vec::new(), false),
+            }
+        }
+        PluginEvent::FileImportFinished { result, .. } => {
+            let message = match result {
+                PluginImportResult::Loaded { content } => {
+                    format!("example import received {} bytes", content.len())
+                }
+                PluginImportResult::Canceled => "example import canceled".into(),
+                PluginImportResult::Failed { message } => {
+                    format!("example import failed: {message}")
+                }
+            };
+            (vec![PluginAction::ShowStatus { message }], false)
+        }
+        PluginEvent::FileExportFinished { result, .. } => {
+            let message = match result {
+                PluginExportResult::Saved => "example export saved".into(),
+                PluginExportResult::Canceled => "example export canceled".into(),
+                PluginExportResult::Failed { message } => {
+                    format!("example export failed: {message}")
+                }
+            };
+            (vec![PluginAction::ShowStatus { message }], false)
         }
         PluginEvent::TopBarButtonClicked { button_id } if button_id == "toggle-overlay" => {
             let enabled = !SHOW_OVERLAY.load(Ordering::Relaxed);
             SHOW_OVERLAY.store(enabled, Ordering::Relaxed);
-            vec![
-                PluginAction::ShowStatus {
-                    message: format!(
-                        "example overlay {}",
-                        if enabled { "enabled" } else { "disabled" }
-                    ),
-                },
-                PluginAction::SetOverlay {
-                    commands: Vec::new(),
-                },
-            ]
+            (
+                vec![
+                    PluginAction::ShowStatus {
+                        message: format!(
+                            "example overlay {}",
+                            if enabled { "enabled" } else { "disabled" }
+                        ),
+                    },
+                    PluginAction::SetOverlay {
+                        commands: Vec::new(),
+                    },
+                ],
+                false,
+            )
         }
-        PluginEvent::TopBarButtonClicked { .. } => Vec::new(),
+        PluginEvent::TopBarButtonClicked { .. } => (Vec::new(), false),
+        PluginEvent::TrackBadgeClicked {
+            song_key,
+            track_id,
+            badge_id,
+        } if badge_id == "example-hand" => {
+            let state = (BADGE_STATE.fetch_add(1, Ordering::Relaxed) + 1) % 3;
+            let (label, color) = match state {
+                1 => ("L", [70, 130, 220]),
+                2 => ("R", [220, 120, 70]),
+                _ => ("?", [80, 80, 88]),
+            };
+            (
+                vec![PluginAction::SetTrackBadge {
+                    song_key,
+                    track_id,
+                    badge_id,
+                    label: label.into(),
+                    color,
+                }],
+                false,
+            )
+        }
+        PluginEvent::TrackBadgeClicked { .. } => (Vec::new(), false),
     };
-    respond(actions)
+    respond_with(actions, consume_input)
 }
 
 #[plugin_fn]
@@ -164,5 +281,12 @@ pub fn neothesia_plugin_shutdown(_input: String) -> FnResult<String> {
 }
 
 fn respond(actions: Vec<PluginAction>) -> FnResult<String> {
-    Ok(json::to_string(&PluginCallResponse { actions })?)
+    respond_with(actions, false)
+}
+
+fn respond_with(actions: Vec<PluginAction>, consume_input: bool) -> FnResult<String> {
+    Ok(json::to_string(&PluginCallResponse {
+        actions,
+        consume_input,
+    })?)
 }

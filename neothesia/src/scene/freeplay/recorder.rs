@@ -191,6 +191,7 @@ impl Preview {
                 keyboard.renderer(),
                 ctx.config.animation_speed(),
                 time,
+                None,
             );
         }
     }

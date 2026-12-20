@@ -49,7 +49,13 @@ pub fn load_song_data(root: &Path, plugin_id: &str, song_key: &str) -> Result<Op
         return Ok(None);
     }
 
-    let stored = read_song_data_file(&path)?;
+    let stored = match read_song_data_file(&path) {
+        Ok(stored) => stored,
+        Err(err) => {
+            preserve_corrupt_song_data_file(&path);
+            return Err(err);
+        }
+    };
     ensure!(
         stored.plugin_id == plugin_id,
         "stored plugin id {:?} does not match {plugin_id:?}",
@@ -171,6 +177,28 @@ fn read_song_data_file(path: &Path) -> Result<SongDataFile> {
     );
 
     Ok(stored)
+}
+
+fn preserve_corrupt_song_data_file(path: &Path) {
+    if !path.exists() {
+        return;
+    }
+
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let backup_path = path.with_extension(format!("corrupt-backup-{timestamp}"));
+    match fs::rename(path, &backup_path) {
+        Ok(()) => log::warn!(
+            "preserved unreadable plugin song data as {}",
+            backup_path.display()
+        ),
+        Err(err) => log::warn!(
+            "failed to preserve unreadable plugin song data {}: {err}",
+            path.display()
+        ),
+    }
 }
 
 fn write_song_data_file(path: &Path, stored: &SongDataFile) -> Result<()> {

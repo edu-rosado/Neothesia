@@ -40,6 +40,11 @@ fn on_midi_file_loaded(
     if let Some((midi, path)) = res {
         ctx.config.set_last_opened_song(Some(path));
         data.song = Some(Song::new(midi));
+        if let Some(song) = data.song.as_ref() {
+            let song = crate::plugin_integration::song_summary(song);
+            ctx.plugin_manager
+                .dispatch_event(&neothesia_plugin_host::api::PluginEvent::SongSelected { song });
+        }
     }
     data.is_loading = false;
 }

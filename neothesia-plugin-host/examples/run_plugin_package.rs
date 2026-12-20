@@ -7,8 +7,9 @@ use std::{
 use neothesia_plugin_host::{
     PluginManager,
     api::{
-        NoteGeometry, NoteHit, PlaybackFrame, PluginEvent, PluginMouseButton, PluginNote,
-        PluginTrack, PointerInput, PointerPhase, SongSummary, VisibleNote,
+        KeyboardInput, NoteGeometry, NoteHit, PlaybackFrame, PluginEvent, PluginExportResult,
+        PluginImportResult, PluginMouseButton, PluginNote, PluginTrack, PointerInput, PointerPhase,
+        SongSummary, VisibleNote,
     },
     install_package, storage,
 };
@@ -60,6 +61,9 @@ fn main() {
             start_ms: f64::from(id) * 10.0,
             end_ms: f64::from(id) * 10.0 + 500.0,
             duration_ms: 500.0,
+            start_ns: u64::from(id) * 10_000_000,
+            end_ns: u64::from(id) * 10_000_000 + 500_000_000,
+            duration_ns: 500_000_000,
         })
         .collect();
     let song = SongSummary {
@@ -79,7 +83,73 @@ fn main() {
         notes,
         plugin_data: None,
     };
+    manager.dispatch_event(&PluginEvent::SongSelected { song: song.clone() });
+    println!(
+        "track badges after selection: {}",
+        manager.track_badges("sha256:example", 0).len()
+    );
+    manager.dispatch_event(&PluginEvent::TrackBadgeClicked {
+        song_key: "sha256:example".into(),
+        track_id: 0,
+        badge_id: "example-hand".into(),
+    });
+    println!(
+        "track badge after click: {:?}",
+        manager
+            .track_badges("sha256:example", 0)
+            .first()
+            .map(|badge| badge.label.as_str())
+    );
     manager.dispatch_event(&PluginEvent::SongLoaded { song });
+
+    let pause_consumed = manager.dispatch_event(&PluginEvent::KeyboardInput {
+        input: KeyboardInput {
+            song_key: "sha256:example".into(),
+            phase: PointerPhase::Pressed,
+            key: "p".into(),
+            text: Some("p".into()),
+            shift: true,
+            ctrl: true,
+            alt: false,
+            super_key: false,
+            repeat: false,
+        },
+    });
+    println!("ctrl+shift+p consumed: {pause_consumed}");
+    println!(
+        "host requests after pause shortcut: {}",
+        manager.take_host_requests().len()
+    );
+
+    for key in ["e", "i"] {
+        manager.dispatch_event(&PluginEvent::KeyboardInput {
+            input: KeyboardInput {
+                song_key: "sha256:example".into(),
+                phase: PointerPhase::Pressed,
+                key: key.into(),
+                text: Some(key.into()),
+                shift: true,
+                ctrl: true,
+                alt: false,
+                super_key: false,
+                repeat: false,
+            },
+        });
+    }
+    println!(
+        "host requests after file shortcuts: {}",
+        manager.take_host_requests().len()
+    );
+    manager.dispatch_event(&PluginEvent::FileImportFinished {
+        request_id: "example-import".into(),
+        result: PluginImportResult::Loaded {
+            content: r#"{"imported":true}"#.into(),
+        },
+    });
+    manager.dispatch_event(&PluginEvent::FileExportFinished {
+        request_id: "example-export".into(),
+        result: PluginExportResult::Saved,
+    });
 
     let geometry = NoteGeometry {
         x: 100.0,

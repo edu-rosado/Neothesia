@@ -130,3 +130,25 @@ fn exports_and_imports_only_matching_identity() {
         .is_err()
     );
 }
+
+#[test]
+fn unreadable_existing_data_is_preserved_as_a_corrupt_backup() {
+    let root = TestDir::new();
+    let path = storage::song_data_file_path(root.path(), "neothesia.test-plugin", "sha256:test");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "not valid json").unwrap();
+
+    assert!(storage::load_song_data(root.path(), "neothesia.test-plugin", "sha256:test").is_err());
+    assert!(!path.exists());
+    let backups = fs::read_dir(path.parent().unwrap())
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .contains("corrupt-backup")
+        })
+        .count();
+    assert_eq!(backups, 1);
+}

@@ -1,6 +1,6 @@
 # Plugin Development
 
-This document describes plugin API v2 and the intended GitHub workflow for developing plugins.
+This document describes plugin API v3 and the intended GitHub workflow for developing plugins.
 
 ## Architecture overview
 
@@ -8,34 +8,43 @@ Plugins are WebAssembly modules executed through the Extism runtime. The Neothes
 
 The workspace contains two relevant host-side crates:
 
-- `neothesia-plugin-api`: shared serializable types, manifest constants, permission names, API version constants, and export names;
-- `neothesia-plugin-host`: package installation, plugin discovery, activation persistence, capability enforcement, sandbox configuration, runtime lifecycle, and per-song storage.
+- `neothesia-plugin-api`: shared serializable types, manifest constants, permission names, limits, API version constants, and export names;
+- `neothesia-plugin-host`: package installation, plugin discovery, activation persistence, capability enforcement, sandbox configuration, runtime lifecycle, host-mediated file requests, and per-song storage.
 
-The reference plugin is in `plugins/example-neothesia-plugin`. It exercises all currently exposed API v2 capability families.
+The reference plugin is in `plugins/example-neothesia-plugin`. A complete real-world consumer is the separate finger-numbers plugin; the host crate also contains `examples/verify_finger_plugin.rs`, an end-to-end host-level verification harness for it.
 
-API v2 is still experimental. It is designed as the foundation for plugins such as finger-number annotations, but it is not yet a complete UI toolkit or song-editing API.
+API v3 is still experimental, but it is sufficient for non-destructive waterfall annotation plugins. It is not a song-editing API.
 
-## What API v2 can and cannot do
+## What API v3 can and cannot do
 
-API v2 plugins can:
+API v3 plugins can:
 
-- receive a full snapshot of tracks and notes when a song loads;
-- use deterministic `(track_id, note_id)` note identities;
+- receive a full snapshot of tracks and notes when a song is selected or loaded;
+- use deterministic `(track_id, note_id)` note identities and exact nanosecond timing fields;
 - receive per-frame playback state;
 - receive host-computed visible waterfall note geometry;
 - draw simple declarative rectangles and text over the waterfall;
+- declare note-head label occupancy so built-in note names move aside or yield to higher-priority plugin labels;
 - receive pointer presses/releases in the waterfall area, including the topmost hit note;
+- receive keyboard presses/releases in the playing scene;
+- consume input events before Neothesia's built-in handlers process them;
 - register simple text buttons in the playing scene top bar;
-- load and save plugin-owned opaque JSON data for the current song.
+- keep the top bar expanded while a plugin-owned menu anchored beneath it is open;
+- register small badges/buttons on track cards in the track-selection screen;
+- load and save plugin-owned opaque JSON data for the current song;
+- ask the host to pause playback;
+- ask the host for user-mediated UTF-8 text file import/export dialogs.
 
-API v2 plugins cannot yet:
+API v3 plugins cannot:
 
 - construct arbitrary native/Nuon widgets;
-- display host-managed popup dialogs;
-- intercept or consume input before Neothesia handles it;
-- mutate notes, tracks, playback, or the MIDI file;
+- mutate notes, tracks, playback position, or the MIDI file;
+- resume playback (pause is intentionally one-way);
 - access the filesystem, network, environment variables, or arbitrary host memory;
-- render custom GPU primitives beyond rectangles and text.
+- render custom GPU primitives beyond rectangles and text;
+- receive pointer motion or pointer events inside the top bar/keyboard areas.
+
+Declarative overlay menus and popups are possible by combining `set_overlay`, pointer input, keyboard input, and input consumption. This is intentionally less flexible than native widgets, but it is portable and sandbox-friendly.
 
 The lack of song mutation is intentional. A future mutation API must be transactional and validated, especially because changing notes requires rebuilding playback and waterfall state safely.
 
@@ -43,7 +52,7 @@ The lack of song mutation is intentional. A future mutation API must be transact
 
 A plugin package is a zip archive. The install dialog accepts `.zip` and `.neothesia-plugin` files.
 
-API v2 uses two files in the archive root:
+API v3 uses two files in the archive root:
 
 ```text
 plugin.json
@@ -63,9 +72,9 @@ Example:
   "id": "neothesia.example-plugin",
   "name": "Example Plugin",
   "version": "0.1.0",
-  "description": "Reference plugin for API v2.",
+  "description": "Reference plugin for API v3.",
   "authors": ["Neothesia contributors"],
-  "api_version": 2,
+  "api_version": 3,
   "wasm": "neothesia_example_plugin.wasm",
   "permissions": [
     "song.read",
@@ -73,7 +82,12 @@ Example:
     "waterfall.overlay",
     "waterfall.input",
     "ui.top_bar",
-    "storage.song_data"
+    "storage.song_data",
+    "playback.pause",
+    "keyboard.input",
+    "file.import",
+    "file.export",
+    "ui.track_badges"
   ]
 }
 ```
@@ -89,20 +103,25 @@ Field rules:
 | `version` | Human-readable plugin version |
 | `description` | Optional display text |
 | `authors` | Optional array of names or contact strings |
-| `api_version` | `1` or `2`; API v1 plugins remain loadable but cannot request capabilities |
+| `api_version` | `1`, `2`, or `3`; older plugins remain loadable subject to their original capability model |
 | `wasm` | A plain `.wasm` file name in the package root; directories are not allowed |
-| `permissions` | API v1: empty. API v2: zero or more known permission strings, without duplicates |
+| `permissions` | Zero or more known permission strings, without duplicates. API v1 must not declare permissions. Permissions may not come from a newer API than the manifest declares. |
 
 ### Permissions
 
-| Permission | Capability |
-| ---------- | ---------- |
-| `song.read` | `song_loaded` includes full `tracks` and `notes` arrays |
-| `playback.read` | receives `playback_frame` events without note geometry |
-| `waterfall.overlay` | receives visible note geometry in `playback_frame`; may use `set_overlay` |
-| `waterfall.input` | receives `pointer_input` events for the waterfall area |
-| `ui.top_bar` | may register/unregister top-bar buttons and receives their click events |
-| `storage.song_data` | `song_loaded` includes plugin-owned stored data; may use `save_song_data` |
+| Permission | Introduced | Capability |
+| ---------- | ---------- | ---------- |
+| `song.read` | v2 | song selection/load events include full `tracks` and `notes` arrays |
+| `playback.read` | v2 | receives `playback_frame` events without note geometry |
+| `waterfall.overlay` | v2 | receives visible note geometry; may use overlay and note-label override actions |
+| `waterfall.input` | v2 | receives `pointer_input` events for the waterfall area |
+| `ui.top_bar` | v2 | may register top-bar buttons and control transient top-bar expansion |
+| `storage.song_data` | v2 | song events include plugin-owned stored data; may use `save_song_data` |
+| `playback.pause` | v3 | may request that playback pause |
+| `keyboard.input` | v3 | receives keyboard presses/releases in the playing scene |
+| `file.import` | v3 | may request a user-mediated UTF-8 file import dialog |
+| `file.export` | v3 | may request a user-mediated text file export dialog |
+| `ui.track_badges` | v3 | may register small badges/buttons on track cards |
 
 Permissions are enforced by the host. If a plugin uses an action without the required permission, returns invalid capability data, or exceeds action limits, the host disables that plugin for the session and reports an error.
 
@@ -130,16 +149,17 @@ pub fn neothesia_plugin_init(input: String) -> FnResult<String> {
 #[plugin_fn]
 pub fn neothesia_plugin_event(input: String) -> FnResult<String> {
     let event: PluginEvent = json::from_str(&input)?;
-    match event {
-        PluginEvent::PluginEnabled => respond(vec![]),
-        PluginEvent::SongLoaded { song } => respond(vec![PluginAction::ShowStatus {
+    let actions = match event {
+        PluginEvent::PluginEnabled => vec![],
+        PluginEvent::SongSelected { song } => vec![PluginAction::ShowStatus {
+            message: format!("song selected: {}", song.name),
+        }],
+        PluginEvent::SongLoaded { song } => vec![PluginAction::ShowStatus {
             message: format!("song loaded: {}", song.name),
-        }]),
-        PluginEvent::SongUnloaded { .. } => respond(vec![]),
-        PluginEvent::PlaybackFrame { .. } => respond(vec![]),
-        PluginEvent::PointerInput { .. } => respond(vec![]),
-        PluginEvent::TopBarButtonClicked { .. } => respond(vec![]),
-    }
+        }],
+        _ => vec![],
+    };
+    respond(actions)
 }
 
 #[plugin_fn]
@@ -148,7 +168,10 @@ pub fn neothesia_plugin_shutdown(_input: String) -> FnResult<String> {
 }
 
 fn respond(actions: Vec<PluginAction>) -> FnResult<String> {
-    Ok(json::to_string(&PluginCallResponse { actions })?)
+    Ok(json::to_string(&PluginCallResponse {
+        actions,
+        consume_input: false,
+    })?)
 }
 ```
 
@@ -156,9 +179,14 @@ All functions receive JSON as text and return JSON as text. The normal return ty
 
 ```json
 {
-  "actions": []
+  "actions": [],
+  "consume_input": false
 }
 ```
+
+`consume_input` is meaningful only while handling `pointer_input` or `keyboard_input`. When true, Neothesia's built-in handlers do not process that same event. It is ignored for all other events. If a plugin returns invalid actions and is disabled, its consumption request is also ignored.
+
+For modal plugin popups, consume both the press and release phases of relevant keys. For example, if Escape closes a popup on release but the press was not consumed—or the release is allowed through after closing—the host may also process Escape as “leave the playing scene.”
 
 ## Events
 
@@ -166,9 +194,15 @@ All functions receive JSON as text and return JSON as text. The normal return ty
 
 Sent after successful initialization when the plugin is enabled.
 
+### `song_selected`
+
+API v3 and newer. Sent when a song becomes selected in the menu, before playback necessarily starts. This is the correct time to prepare track badges or other menu-visible song state.
+
+Like `song_loaded`, it contains a `SongSummary` with permission-dependent tracks, notes, and plugin data. `save_song_data` actions handled while a song is selected are associated with that selected song.
+
 ### `song_loaded`
 
-Contains a `SongSummary`. Every plugin receives basic metadata:
+Sent when the playing scene is entered. It contains a `SongSummary`. Every plugin receives basic metadata:
 
 - song name;
 - `song_key`;
@@ -179,7 +213,7 @@ Contains a `SongSummary`. Every plugin receives basic metadata:
 With `song.read`, it also contains:
 
 - `tracks`: track IDs, color IDs, note counts, and drum flags;
-- `notes`: pitch, velocity, channel, timing, `track_id`, and deterministic per-track `note_id`.
+- `notes`: pitch, velocity, channel, millisecond convenience timing, exact nanosecond timing, `track_id`, and deterministic per-track `note_id`.
 
 With `storage.song_data`, `plugin_data` contains the plugin-owned opaque JSON string previously saved for this exact song, if any.
 
@@ -187,7 +221,7 @@ Notes are identified by `(track_id, note_id)`. `note_id` is deterministic for th
 
 ### `song_unloaded`
 
-Sent to API v2 plugins when the user leaves the playing scene and the current song waterfall is destroyed. It contains the unloaded `song_key`. Plugins should close song-specific interaction state. The host automatically clears waterfall overlays on song load/unload because their geometry is song-specific. Plugins may save final song data while handling this event; after the event finishes there is no current song for `save_song_data`. API v1 plugins never receive this event because their event schema does not contain it.
+Sent to API v2/v3 plugins when the user leaves the playing scene and the current song waterfall is destroyed. It contains the unloaded `song_key`. Plugins should close song-specific interaction state. The host automatically clears waterfall overlays, note-label overrides, and transient top-bar expansion on song load/unload because they are song-specific. Plugins may save final song data while handling this event; after the event finishes there is no current playback song for `save_song_data`. API v1 plugins never receive this event because their event schema does not contain it.
 
 ### `playback_frame`
 
@@ -202,7 +236,7 @@ It contains:
 - logical viewport size, keyboard top position, and scale factor;
 - visible note geometry when the plugin has `waterfall.overlay`.
 
-Visible note geometry is host-computed using the same rectangle math as the waterfall shader. Coordinates are logical viewport coordinates. `leading_y` is the edge of the note that reaches the keyboard first.
+Visible note geometry is host-computed using the same rectangle math as the waterfall shader. Coordinates are logical viewport coordinates. `leading_y` is the edge of the note that reaches the keyboard first. Hidden tracks and percussion are already excluded by the host waterfall note list.
 
 Frame events are synchronous host calls. Plugins must keep frame handling cheap; expensive or runaway plugins hit fuel/time limits and are disabled.
 
@@ -218,13 +252,45 @@ The event contains:
 - current waterfall time;
 - the topmost hit note and its geometry, if the pointer is over a rendered note.
 
-The current host implementation intentionally excludes the top-bar area (the first 75 logical pixels) and the keyboard area. Pointer motion events are not yet delivered.
+The current host implementation intentionally excludes the top-bar area (the first 75 logical pixels) and the keyboard area. Pointer motion events are not delivered in v3.
 
-Plugins cannot consume or suppress the event in API v2. They must resolve conflicts internally, for example by giving their own overlay buttons priority over a note hit underneath.
+A plugin can consume the event by returning `consume_input: true`. Plugins implementing overlay buttons/popups should give those hitboxes priority over a note hit underneath.
+
+### `keyboard_input`
+
+Sent to plugins with `keyboard.input` for key presses and releases in the playing scene.
+
+The event contains:
+
+- pressed/released phase;
+- a normalized lowercase key name such as `escape`, `space`, `enter`, `backspace`, `delete`, `arrow_up`, `1`, or `a`;
+- text produced by the key when available;
+- shift/control/alt/super state;
+- whether the event was generated by key repeat.
+
+A plugin can consume keyboard input. This is essential for modal popup accelerators and for preventing Escape from both closing a plugin popup and leaving the scene.
+
+### `file_import_finished`
+
+Delivered to the requesting plugin after a host-mediated import dialog completes. The result is one of:
+
+- `loaded` with UTF-8 file content;
+- `canceled`;
+- `failed` with a host error message.
+
+The host enforces a 2 MiB import limit and rejects non-UTF-8 content before delivering it as text.
+
+### `file_export_finished`
+
+Delivered to the requesting plugin after a host-mediated export dialog completes. The result is `saved`, `canceled`, or `failed`.
 
 ### `top_bar_button_clicked`
 
 Sent only to the plugin that registered the clicked button. It contains the plugin-local `button_id`.
+
+### `track_badge_clicked`
+
+Sent only to the plugin that registered the clicked badge. It contains `song_key`, `track_id`, and the plugin-local `badge_id`.
 
 ## Actions
 
@@ -240,15 +306,27 @@ Requires `waterfall.overlay`. Atomically replaces the plugin's waterfall overlay
 - `rect`: rounded rectangle in logical viewport coordinates;
 - `text`: text laid out inside a logical rectangle with horizontal/vertical alignment.
 
-Colors are RGBA byte arrays. Rectangles are rendered before text; ordering is preserved within each kind. There is no z-index API in v2.
+Colors are RGBA byte arrays. Rectangles are rendered before text; ordering is preserved within each kind. There is no z-index API in v3, so plugins should avoid relying on overlapping independent text layers.
 
 Limits are intentionally small: at most 512 overlay commands per update and 256 characters per text command. Coordinates and sizes must be finite.
+
+### `set_note_label_overrides`
+
+Requires `waterfall.overlay`. Declares which visible note heads are occupied by plugin-rendered labels. Each entry contains `(track_id, note_id)` and the logical vertical `height` occupied at the head.
+
+The host uses this information when rendering built-in note-name labels:
+
+- if the note body has enough vertical room, the note name is shifted away from the head;
+- if there is not enough room, the plugin label takes priority and the note name is omitted;
+- unannotated notes are unaffected.
+
+This action is normally updated together with `set_overlay` because visibility and geometry are frame-dependent. At most 512 overrides are accepted, with heights between 0 and 200 logical pixels.
 
 ### `save_song_data`
 
 Requires `storage.song_data`. Saves an opaque JSON-encoded string for the current song. The host validates that the string is valid JSON and is at most 1 MiB.
 
-The data belongs to the plugin and song identity. Plugins cannot choose arbitrary filesystem paths or access other plugins' data.
+The data belongs to the plugin and song identity. Plugins cannot choose arbitrary filesystem paths or access other plugins' data. Host writes are atomic: a temporary file is written first and then renamed over the target.
 
 ### `register_top_bar_button` / `unregister_top_bar_button`
 
@@ -260,7 +338,51 @@ Current limits:
 - labels at most 16 characters;
 - the host may omit buttons if the window is too narrow.
 
-This is deliberately not a full menu/popup system yet. It is enough for feature toggles and simple modes.
+Re-registering an existing button ID updates its label. Plugins can use this for simple active-state indication.
+
+### `set_top_bar_expanded`
+
+Requires `ui.top_bar`. Sets whether this plugin is requesting the playing-scene top bar to remain expanded. Use it while a plugin-owned menu anchored beneath the top bar is open, and set it back to false when the menu closes.
+
+This is transient UI state. The host clears it when the plugin stops, fails, or the song changes.
+
+### `pause_playback`
+
+Requires `playback.pause`. Asks the host to pause playback. There is intentionally no resume action; resuming is a user-controlled operation. The request is processed by the playing scene. Duplicate pause requests are harmless.
+
+### `request_import`
+
+Requires `file.import`. Asks the host to show a user-mediated open-file dialog for a UTF-8 text file.
+
+Fields:
+
+- `request_id`: plugin-local lowercase ID;
+- `filter_name`: short display name;
+- `extensions`: 1-8 lowercase ASCII alphanumeric extensions.
+
+The host validates IDs, filter names, duplicate extensions, and extension format. Completion is delivered as `file_import_finished`.
+
+### `request_export`
+
+Requires `file.export`. Asks the host to show a user-mediated save-file dialog and write plugin-supplied UTF-8 text.
+
+The suggested file name must be a plain file name: no path separators or control characters. Export payloads are limited to 2 MiB. Completion is delivered as `file_export_finished`.
+
+### `set_track_badge` / `clear_track_badges`
+
+Requires `ui.track_badges`. Adds or replaces a compact plugin-owned badge on a track card in the track-selection page.
+
+`set_track_badge` fields:
+
+- `song_key`;
+- `track_id`;
+- plugin-local `badge_id`;
+- label, at most 8 characters;
+- RGB color.
+
+The host may display only a small number of badges per card because of layout space; the current track card shows at most four. Labels should normally be one or two characters, such as `?`, `L`, or `R`.
+
+`clear_track_badges` removes all badges owned by the plugin. Re-registering the same `(song_key, track_id, badge_id)` updates label and color.
 
 ## Song identity and storage layout
 
@@ -278,9 +400,9 @@ Internal plugin data is stored outside plugin installation directories, currentl
 <neothesia data dir>/plugin-song-data/<plugin-id>/<stable filename>.json
 ```
 
-The file format is versioned as `neothesia-plugin-song-data` version `1` and contains the plugin ID, song key, timestamp, and plugin payload. Keeping data outside the installation directory means uninstalling a plugin binary does not silently destroy user annotations.
+The file format is versioned as `neothesia-plugin-song-data` version `1` and contains the plugin ID, song key, timestamp, and plugin payload. Keeping data outside the installation directory means uninstalling a plugin binary does not silently destroy user annotations. If an existing storage file itself is unreadable or incompatible, the host preserves it under a `corrupt-backup` name before replacement rather than silently discarding it.
 
-The host crate includes validated `export_song_data` and `import_song_data` foundations. Import replaces the internally stored value only when the file belongs to the same plugin and song identity. There is no user-facing import/export UI yet; that should be added as part of the feature plugin that consumes the storage API.
+The host crate includes validated `export_song_data` and `import_song_data` foundations. Import replaces the internally stored value only when the file belongs to the same plugin and song identity. Feature plugins such as finger-numbers normally implement their own user-facing domain-specific JSON format on top of `request_import`/`request_export` instead.
 
 ## Runtime limits
 
@@ -298,6 +420,12 @@ The host currently applies these limits:
 | WASM package file size | 64 MiB |
 | Manifest size | 1 MiB |
 | Per-song plugin payload | 1 MiB |
+| File import/export payload | 2 MiB |
+| Overlay commands per update | 512 |
+| Overlay text length | 256 characters |
+| Note-label overrides | 512 |
+| Top-bar buttons per plugin | 4 |
+| Track badges per plugin | 256 |
 
 A plugin that fails or exceeds limits is reported as an error in the Plugins page; it should not crash Neothesia. The relatively high fuel limit accommodates JSON deserialization of multi-thousand-note song snapshots, while the wall-clock timeout remains the primary protection against runaway frame/event calls.
 
@@ -325,10 +453,11 @@ target/neothesia-example-plugin.zip
 You can verify the package without starting the full application:
 
 ```bash
-cargo run -p neothesia-plugin-host --example run_plugin_package --   target/neothesia-example-plugin.zip
+cargo run -p neothesia-plugin-host --example run_plugin_package -- \
+  target/neothesia-example-plugin.zip
 ```
 
-A successful run prints that the plugin is active. For the API v2 reference plugin it also reports one registered top-bar button, overlay commands produced by a synthetic frame event, and song data saved by a synthetic note click.
+A successful run prints that the plugin is active. For the API v3 reference plugin it also reports top-bar registration, track badge state, host request generation, overlay commands produced by synthetic frame events, and song data saved by a synthetic note click.
 
 ## Creating a new Rust plugin
 
@@ -338,7 +467,7 @@ During early development, depending directly on the API crate in the fork is sim
 [package]
 name = "my-neothesia-plugin"
 version = "0.1.0"
-edition = "2024"
+edition = "2021"
 
 [lib]
 crate-type = ["cdylib"]
@@ -428,7 +557,7 @@ Keep a compatibility table in the plugin README:
 
 | Plugin version | Plugin API | Compatible host |
 | -------------- | ---------- | --------------- |
-| `0.1.x` | `1` | plugin-enabled fork `0.1.x` |
+| `0.1.x` | `3` | plugin-enabled fork with API v3 support |
 
 ### Pull requests
 

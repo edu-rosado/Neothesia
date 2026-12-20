@@ -55,7 +55,7 @@ struct Neothesia {
 
 impl Neothesia {
     fn new(mut context: Context, surface: Surface) -> Self {
-        let song = Song::from_env(&context);
+        let song = Song::from_env(&mut context);
         let game_scene = menu_scene::MenuScene::new(&mut context, song);
 
         context.resize();
@@ -205,6 +205,15 @@ impl Neothesia {
         self.context.fps_ticker.tick();
 
         self.game_scene.update(&mut self.context, delta);
+
+        for request in self.context.plugin_manager.take_host_requests() {
+            if !self
+                .game_scene
+                .handle_plugin_host_request(&mut self.context, request)
+            {
+                log::warn!("dropping plugin host request outside a compatible scene");
+            }
+        }
     }
 
     #[profiling::function]

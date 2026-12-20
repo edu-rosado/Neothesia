@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use crate::{config::NoteNaming, utils::Point};
 
 use super::{KeyboardRenderer, TextRenderer, waterfall::NoteList};
@@ -84,6 +86,7 @@ impl NoteLabels {
         keyboard: &KeyboardRenderer,
         animation_speed: f32,
         time: f32,
+        note_head_overrides: Option<&BTreeMap<(usize, u32), f32>>,
     ) {
         let layout = keyboard.layout();
         let range_start = layout.range.start() as usize;
@@ -97,15 +100,47 @@ impl NoteLabels {
             .inner
             .iter()
             .filter(|note| layout.range.contains(note.note) && note.channel != 9)
-            .map(|note| {
+            .filter_map(|note| {
                 let (buffer, text_width) = &labels[(note.note % 12) as usize];
 
                 let key = &layout.keys[note.note as usize - range_start];
                 let x = key.x() + (key.width() - text_width) / 2.0;
-                let y =
-                    self.pos.y - (note.start.as_secs_f32() - time) * animation_speed - label_width;
+                let leading_y = self.pos.y - (note.start.as_secs_f32() - time) * animation_speed;
 
-                (buffer, x, y)
+                // Mirror the waterfall's minimum visual duration and small gap so
+                // collision decisions use the rendered note height rather than the
+                // purely musical MIDI duration.
+                let visual_duration = if note.duration.as_secs_f32() >= 0.1 {
+                    note.duration.as_secs_f32()
+                } else {
+                    0.1
+                } - 0.01;
+                let note_height = visual_duration * animation_speed.abs();
+
+                let mut y = if animation_speed >= 0.0 {
+                    leading_y - label_width
+                } else {
+                    leading_y
+                };
+
+                if let Some(override_height) = note_head_overrides
+                    .and_then(|overrides| overrides.get(&(note.track_id, note.id)))
+                    .copied()
+                {
+                    const MARGIN: f32 = 2.0;
+                    if note_height < label_width + override_height + MARGIN * 2.0 {
+                        // Finger-number-style labels own the head position. If the
+                        // body is too short for both, omit the lower-priority note name.
+                        return None;
+                    }
+                    if animation_speed >= 0.0 {
+                        y -= override_height + MARGIN;
+                    } else {
+                        y += override_height + MARGIN;
+                    }
+                }
+
+                Some((buffer, x, y))
             })
             // Stop iteration once we reach top of the screen
             .take_while(|(_buffer, _x, y)| *y > 0.0)

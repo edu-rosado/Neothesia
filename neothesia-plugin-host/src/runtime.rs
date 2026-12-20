@@ -61,7 +61,7 @@ impl PluginRuntime {
         let mut actions = response.actions;
 
         if runtime.handles_events() {
-            actions.extend(runtime.event(&PluginEvent::PluginEnabled)?);
+            actions.extend(runtime.event(&PluginEvent::PluginEnabled)?.actions);
         }
 
         Ok((runtime, actions))
@@ -71,13 +71,12 @@ impl PluginRuntime {
         self.plugin.function_exists(PLUGIN_EVENT_EXPORT)
     }
 
-    pub fn event(&mut self, event: &PluginEvent) -> Result<Vec<PluginAction>> {
+    pub fn event(&mut self, event: &PluginEvent) -> Result<PluginCallResponse> {
         if !self.handles_events() {
-            return Ok(Vec::new());
+            return Ok(PluginCallResponse::default());
         }
 
-        let response: PluginCallResponse = self.call(PLUGIN_EVENT_EXPORT, event)?;
-        Ok(response.actions)
+        self.call(PLUGIN_EVENT_EXPORT, event)
     }
 
     pub fn shutdown(&mut self) -> Result<()> {

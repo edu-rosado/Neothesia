@@ -52,10 +52,16 @@ impl Song {
         Self { file, config }
     }
 
-    pub fn from_env(ctx: &Context) -> Option<Self> {
+    pub fn from_env(ctx: &mut Context) -> Option<Self> {
         let args: Vec<String> = std::env::args().collect();
         let midi_file = if args.len() > 1 {
-            midi_file::MidiFile::new(&args[1]).ok()
+            let loaded = midi_file::MidiFile::new(&args[1]).ok();
+            if loaded.is_some() {
+                let path = std::path::PathBuf::from(&args[1]);
+                let path = std::fs::canonicalize(&path).unwrap_or(path);
+                ctx.config.set_last_opened_song(Some(path));
+            }
+            loaded
         } else if let Some(last) = ctx.config.last_opened_song() {
             midi_file::MidiFile::new(last).ok()
         } else {

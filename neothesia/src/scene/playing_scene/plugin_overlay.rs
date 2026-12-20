@@ -57,7 +57,7 @@ impl PluginOverlayRenderer {
 
         // Quads are intentionally rendered below all overlay text. Keeping this
         // simple ordering contract avoids exposing z-index or GPU layer complexity
-        // in plugin API v2.
+        // in the current plugin API.
         for command in commands {
             if let OverlayCommand::Rect {
                 x,

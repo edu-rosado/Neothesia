@@ -2,7 +2,7 @@ use midi_file::midly::MidiMessage;
 use neothesia_core::render::{
     GlowRenderer, GuidelineRenderer, NoteLabels, QuadRenderer, TextRenderer,
 };
-use std::time::Duration;
+use std::{future::Future, time::Duration};
 use winit::{
     event::{ElementState, MouseButton, WindowEvent},
     keyboard::{Key, NamedKey},
@@ -12,8 +12,12 @@ use self::top_bar::TopBar;
 
 use super::{NuonRenderer, Scene};
 use crate::{
-    NeothesiaEvent, context::Context, render::WaterfallRenderer, scene::MouseToMidiEventState,
-    song::Song, utils::window::WinitEvent,
+    NeothesiaEvent,
+    context::Context,
+    render::WaterfallRenderer,
+    scene::MouseToMidiEventState,
+    song::Song,
+    utils::{BoxFuture, noop_waker_ref, window::WinitEvent},
 };
 
 mod keyboard;
@@ -32,6 +36,21 @@ use toast_manager::ToastManager;
 mod animation;
 mod plugin_overlay;
 mod top_bar;
+
+type MsgFn = Box<dyn FnOnce(&mut PlayingScene, &mut Context)>;
+
+fn on_async<T, Fut, FN>(future: Fut, f: FN) -> BoxFuture<MsgFn>
+where
+    T: 'static,
+    Fut: Future<Output = T> + Send + 'static,
+    FN: FnOnce(T, &mut PlayingScene, &mut Context) + Send + 'static,
+{
+    Box::pin(async {
+        let res = future.await;
+        let f: MsgFn = Box::new(move |scene, ctx| f(res, scene, ctx));
+        f
+    })
+}
 
 pub struct PlayingScene {
     keyboard: Keyboard,
@@ -57,6 +76,9 @@ pub struct PlayingScene {
     top_bar: TopBar,
     plugin_overlay: PluginOverlayRenderer,
     song_key: String,
+
+    context: std::task::Context<'static>,
+    futures: Vec<BoxFuture<MsgFn>>,
 }
 
 impl PlayingScene {
@@ -139,6 +161,9 @@ impl PlayingScene {
             top_bar: TopBar::new(),
             plugin_overlay: PluginOverlayRenderer::new(ctx),
             song_key,
+
+            context: std::task::Context::from_waker(noop_waker_ref()),
+            futures: Vec::new(),
         }
     }
 
@@ -240,13 +265,13 @@ impl PlayingScene {
             .dispatch_event(&neothesia_plugin_host::api::PluginEvent::PlaybackFrame { frame });
     }
 
-    fn handle_plugin_pointer_input(&mut self, ctx: &mut Context, event: &WindowEvent) {
+    fn handle_plugin_pointer_input(&mut self, ctx: &mut Context, event: &WindowEvent) -> bool {
         if !ctx.plugin_manager.wants_pointer_input() {
-            return;
+            return false;
         }
 
         let WindowEvent::MouseInput { state, button, .. } = event else {
-            return;
+            return false;
         };
 
         let phase = match state {
@@ -270,7 +295,7 @@ impl PlayingScene {
         // keyboard begins at keyboard_top. Plugin waterfall input is intentionally
         // limited to the region between those two UI layers.
         if y < 75.0 || y >= keyboard_top {
-            return;
+            return false;
         }
 
         // Compute the event time directly from the player rather than using the
@@ -300,7 +325,59 @@ impl PlayingScene {
             note: hit,
         };
         ctx.plugin_manager
-            .dispatch_event(&neothesia_plugin_host::api::PluginEvent::PointerInput { pointer });
+            .dispatch_event(&neothesia_plugin_host::api::PluginEvent::PointerInput { pointer })
+    }
+
+    fn handle_plugin_keyboard_input(&mut self, ctx: &mut Context, event: &WindowEvent) -> bool {
+        if !ctx.plugin_manager.wants_keyboard_input() {
+            return false;
+        }
+
+        let WindowEvent::KeyboardInput {
+            event: key_event, ..
+        } = event
+        else {
+            return false;
+        };
+
+        let phase = match key_event.state {
+            ElementState::Pressed => neothesia_plugin_host::api::PointerPhase::Pressed,
+            ElementState::Released => neothesia_plugin_host::api::PointerPhase::Released,
+        };
+        let modifiers = ctx.window_state.modifiers_state;
+        let input = neothesia_plugin_host::api::KeyboardInput {
+            song_key: self.song_key.clone(),
+            phase,
+            key: plugin_key_name(&key_event.logical_key),
+            text: key_event
+                .text
+                .as_ref()
+                .map(|text| text.as_str().to_string()),
+            shift: modifiers.shift_key(),
+            ctrl: modifiers.control_key(),
+            alt: modifiers.alt_key(),
+            super_key: modifiers.super_key(),
+            repeat: key_event.repeat,
+        };
+
+        ctx.plugin_manager
+            .dispatch_event(&neothesia_plugin_host::api::PluginEvent::KeyboardInput { input })
+    }
+
+    fn dispatch_futures(&mut self, ctx: &mut Context) {
+        let mut callbacks = Vec::new();
+        self.futures
+            .retain_mut(|future| match future.as_mut().poll(&mut self.context) {
+                std::task::Poll::Ready(callback) => {
+                    callbacks.push(callback);
+                    false
+                }
+                std::task::Poll::Pending => true,
+            });
+
+        for callback in callbacks {
+            callback(self, ctx);
+        }
     }
 
     #[profiling::function]
@@ -332,6 +409,7 @@ impl Scene for PlayingScene {
         self.quad_renderer_bg.clear();
         self.quad_renderer_fg.clear();
 
+        self.dispatch_futures(ctx);
         self.rewind_controller.update(&mut self.player, ctx, delta);
         self.toast_manager.update(&mut self.text_renderer);
 
@@ -348,12 +426,14 @@ impl Scene for PlayingScene {
             .update(&mut self.quad_renderer_fg, &mut self.text_renderer);
         self.update_chord_identifier(ctx.config.chord_identifier());
         if let Some(note_labels) = self.note_labels.as_mut() {
+            let note_head_overrides = ctx.plugin_manager.note_label_overrides();
             note_labels.update(
                 ctx.window_state.physical_size,
                 ctx.window_state.scale_factor as f32,
                 self.keyboard.renderer(),
                 ctx.config.animation_speed(),
                 time,
+                Some(&note_head_overrides),
             );
         }
 
@@ -422,6 +502,12 @@ impl Scene for PlayingScene {
     }
 
     fn window_event(&mut self, ctx: &mut Context, event: &WindowEvent) {
+        if self.handle_plugin_keyboard_input(ctx, event)
+            || self.handle_plugin_pointer_input(ctx, event)
+        {
+            return;
+        }
+
         self.rewind_controller
             .handle_window_event(ctx, event, &mut self.player);
 
@@ -440,7 +526,6 @@ impl Scene for PlayingScene {
         }
 
         handle_settings_input(ctx, &mut self.toast_manager, &mut self.waterfall, event);
-        self.handle_plugin_pointer_input(ctx, event);
         super::handle_pc_keyboard_to_midi_event(ctx, event);
         super::handle_mouse_to_midi_event(
             &mut self.keyboard,
@@ -456,9 +541,163 @@ impl Scene for PlayingScene {
         super::handle_nuon_window_event(&mut self.nuon, event, ctx);
     }
 
+    fn handle_plugin_host_request(
+        &mut self,
+        ctx: &mut Context,
+        request: neothesia_plugin_host::PluginHostRequest,
+    ) -> bool {
+        use neothesia_plugin_host::PluginHostRequest;
+
+        match request {
+            PluginHostRequest::PausePlayback { .. } => {
+                self.player.pause();
+                true
+            }
+            PluginHostRequest::ImportFile {
+                plugin_id,
+                request_id,
+                filter_name,
+                extensions,
+            } => {
+                let event_plugin_id = plugin_id.clone();
+                let event_request_id = request_id.clone();
+                let directory = last_opened_song_directory(ctx);
+                self.futures.push(on_async(
+                    import_plugin_file(filter_name, extensions, directory),
+                    move |result, _scene, ctx| {
+                        ctx.plugin_manager.dispatch_event_to(
+                            &event_plugin_id,
+                            &neothesia_plugin_host::api::PluginEvent::FileImportFinished {
+                                request_id: event_request_id,
+                                result,
+                            },
+                        );
+                    },
+                ));
+                true
+            }
+            PluginHostRequest::ExportFile {
+                plugin_id,
+                request_id,
+                suggested_file_name,
+                data,
+            } => {
+                let event_plugin_id = plugin_id.clone();
+                let event_request_id = request_id.clone();
+                let directory = last_opened_song_directory(ctx);
+                self.futures.push(on_async(
+                    export_plugin_file(suggested_file_name, data, directory),
+                    move |result, _scene, ctx| {
+                        ctx.plugin_manager.dispatch_event_to(
+                            &event_plugin_id,
+                            &neothesia_plugin_host::api::PluginEvent::FileExportFinished {
+                                request_id: event_request_id,
+                                result,
+                            },
+                        );
+                    },
+                ));
+                true
+            }
+        }
+    }
+
     fn midi_event(&mut self, _ctx: &mut Context, channel: u8, message: &MidiMessage) {
         self.player.user_midi_event(channel, message);
         self.keyboard.user_midi_event(message);
+    }
+}
+
+fn plugin_key_name(key: &Key) -> String {
+    match key {
+        Key::Character(text) => text.as_str().to_lowercase(),
+        Key::Named(named) => camel_to_snake_case(&format!("{named:?}")),
+        Key::Dead(_) => "dead".into(),
+        Key::Unidentified(_) => "unidentified".into(),
+    }
+}
+
+fn camel_to_snake_case(value: &str) -> String {
+    let mut out = String::new();
+    for (index, ch) in value.chars().enumerate() {
+        if ch.is_ascii_uppercase() {
+            if index != 0 {
+                out.push('_');
+            }
+            out.push(ch.to_ascii_lowercase());
+        } else {
+            out.push(ch.to_ascii_lowercase());
+        }
+    }
+    out
+}
+
+fn last_opened_song_directory(ctx: &Context) -> Option<std::path::PathBuf> {
+    ctx.config
+        .last_opened_song()
+        .and_then(|path| path.parent().map(std::path::Path::to_path_buf))
+}
+
+async fn import_plugin_file(
+    filter_name: String,
+    extensions: Vec<String>,
+    directory: Option<std::path::PathBuf>,
+) -> neothesia_plugin_host::api::PluginImportResult {
+    use neothesia_plugin_host::api::PluginImportResult;
+
+    let extension_refs = extensions.iter().map(String::as_str).collect::<Vec<_>>();
+    let mut dialog = rfd::AsyncFileDialog::new()
+        .add_filter(&filter_name, &extension_refs)
+        .set_title(format!("Import {filter_name}"));
+    if let Some(directory) = directory {
+        dialog = dialog.set_directory(directory);
+    }
+
+    let Some(file) = dialog.pick_file().await else {
+        return PluginImportResult::Canceled;
+    };
+
+    let bytes = file.read().await;
+    if bytes.len() > neothesia_plugin_host::MAX_PLUGIN_FILE_BYTES {
+        return PluginImportResult::Failed {
+            message: format!(
+                "file exceeds the {} byte plugin import limit",
+                neothesia_plugin_host::MAX_PLUGIN_FILE_BYTES
+            ),
+        };
+    }
+
+    match String::from_utf8(bytes) {
+        Ok(content) => PluginImportResult::Loaded { content },
+        Err(_) => PluginImportResult::Failed {
+            message: "file is not valid UTF-8 text".into(),
+        },
+    }
+}
+
+async fn export_plugin_file(
+    suggested_file_name: String,
+    data: String,
+    directory: Option<std::path::PathBuf>,
+) -> neothesia_plugin_host::api::PluginExportResult {
+    use neothesia_plugin_host::api::PluginExportResult;
+
+    let mut dialog = rfd::AsyncFileDialog::new()
+        .set_file_name(&suggested_file_name)
+        .set_title("Export plugin data");
+    if let Some(directory) = directory {
+        dialog = dialog.set_directory(directory);
+    }
+
+    let Some(file) = dialog.save_file().await else {
+        return PluginExportResult::Canceled;
+    };
+
+    match file.write(data.as_bytes()).await {
+        Ok(()) => PluginExportResult::Saved,
+        Err(err) => PluginExportResult::Failed {
+            message: err.to_string(),
+        },
     }
 }
 

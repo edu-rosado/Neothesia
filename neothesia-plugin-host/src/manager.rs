@@ -6,8 +6,11 @@ use std::{
 
 use anyhow::{Context, Result};
 use neothesia_plugin_api::{
-    MAX_OVERLAY_COMMANDS, MAX_OVERLAY_TEXT_CHARS, MAX_TOP_BAR_BUTTON_LABEL_CHARS,
-    MAX_TOP_BAR_BUTTONS_PER_PLUGIN, OverlayCommand, PluginAction, PluginEvent, PluginLogLevel,
+    MAX_EXPORT_FILE_NAME_CHARS, MAX_FILE_EXTENSION_CHARS, MAX_FILE_EXTENSIONS,
+    MAX_FILE_FILTER_NAME_CHARS, MAX_NOTE_LABEL_OVERRIDES, MAX_OVERLAY_COMMANDS,
+    MAX_OVERLAY_TEXT_CHARS, MAX_PLUGIN_FILE_BYTES, MAX_SONG_KEY_CHARS,
+    MAX_TOP_BAR_BUTTON_LABEL_CHARS, MAX_TOP_BAR_BUTTONS_PER_PLUGIN, MAX_TRACK_BADGE_LABEL_CHARS,
+    MAX_TRACK_BADGES_PER_PLUGIN, OverlayCommand, PluginAction, PluginEvent, PluginLogLevel,
     PluginManifest, permissions, validate_ui_id,
 };
 use serde::{Deserialize, Serialize};
@@ -53,6 +56,44 @@ pub struct PluginTopBarButton {
 }
 
 #[derive(Debug, Clone)]
+pub struct PluginTrackBadge {
+    pub plugin_id: String,
+    pub song_key: String,
+    pub track_id: usize,
+    pub badge_id: String,
+    pub label: String,
+    pub color: [u8; 3],
+}
+
+#[derive(Debug, Clone)]
+pub enum PluginHostRequest {
+    PausePlayback {
+        plugin_id: String,
+    },
+    ImportFile {
+        plugin_id: String,
+        request_id: String,
+        filter_name: String,
+        extensions: Vec<String>,
+    },
+    ExportFile {
+        plugin_id: String,
+        request_id: String,
+        suggested_file_name: String,
+        data: String,
+    },
+}
+
+#[derive(Debug, Clone)]
+struct RegisteredTrackBadge {
+    song_key: String,
+    track_id: usize,
+    badge_id: String,
+    label: String,
+    color: [u8; 3],
+}
+
+#[derive(Debug, Clone)]
 struct RegisteredTopBarButton {
     button_id: String,
     label: String,
@@ -65,7 +106,10 @@ struct PluginEntry {
     runtime: Option<PluginRuntime>,
     error: Option<String>,
     overlay: Vec<OverlayCommand>,
+    note_label_overrides: Vec<neothesia_plugin_api::NoteLabelOverride>,
     top_bar_buttons: Vec<RegisteredTopBarButton>,
+    top_bar_expanded: bool,
+    track_badges: Vec<RegisteredTrackBadge>,
 }
 
 impl PluginEntry {
@@ -104,6 +148,7 @@ pub struct PluginManager {
     scan_errors: Vec<String>,
     status_messages: VecDeque<String>,
     current_song_key: Option<String>,
+    host_requests: Vec<PluginHostRequest>,
 }
 
 impl PluginManager {
@@ -124,6 +169,7 @@ impl PluginManager {
             scan_errors: Vec::new(),
             status_messages: VecDeque::new(),
             current_song_key: None,
+            host_requests: Vec::new(),
         };
 
         manager.enabled_ids = manager.load_activation_state();
@@ -185,6 +231,18 @@ impl PluginManager {
             .any(|entry| entry.active() && entry.has_permission(permissions::WATERFALL_INPUT))
     }
 
+    pub fn wants_keyboard_input(&self) -> bool {
+        self.plugins
+            .iter()
+            .any(|entry| entry.active() && entry.has_permission(permissions::KEYBOARD_INPUT))
+    }
+
+    pub fn wants_top_bar_expanded(&self) -> bool {
+        self.plugins
+            .iter()
+            .any(|entry| entry.active() && entry.top_bar_expanded)
+    }
+
     /// Current waterfall overlay commands in deterministic plugin order.
     /// Rectangles and text retain their relative order within their own kinds;
     /// the renderer intentionally draws rectangles below text.
@@ -193,6 +251,15 @@ impl PluginManager {
             .iter()
             .filter(|entry| entry.active() && entry.has_permission(permissions::WATERFALL_OVERLAY))
             .flat_map(|entry| entry.overlay.iter().cloned())
+            .collect()
+    }
+
+    pub fn note_label_overrides(&self) -> std::collections::BTreeMap<(usize, u32), f32> {
+        self.plugins
+            .iter()
+            .filter(|entry| entry.active() && entry.has_permission(permissions::WATERFALL_OVERLAY))
+            .flat_map(|entry| entry.note_label_overrides.iter().copied())
+            .map(|entry| ((entry.track_id, entry.note_id), entry.height))
             .collect()
     }
 
@@ -211,6 +278,31 @@ impl PluginManager {
                     })
             })
             .collect()
+    }
+
+    pub fn track_badges(&self, song_key: &str, track_id: usize) -> Vec<PluginTrackBadge> {
+        self.plugins
+            .iter()
+            .filter(|entry| entry.active() && entry.has_permission(permissions::UI_TRACK_BADGES))
+            .flat_map(|entry| {
+                entry
+                    .track_badges
+                    .iter()
+                    .filter(|badge| badge.song_key == song_key && badge.track_id == track_id)
+                    .map(|badge| PluginTrackBadge {
+                        plugin_id: entry.manifest.id.clone(),
+                        song_key: badge.song_key.clone(),
+                        track_id: badge.track_id,
+                        badge_id: badge.badge_id.clone(),
+                        label: badge.label.clone(),
+                        color: badge.color,
+                    })
+            })
+            .collect()
+    }
+
+    pub fn take_host_requests(&mut self) -> Vec<PluginHostRequest> {
+        std::mem::take(&mut self.host_requests)
     }
 
     pub fn load_song_data(&self, plugin_id: &str, song_key: &str) -> Result<Option<String>> {
@@ -319,7 +411,10 @@ impl PluginManager {
                         runtime: None,
                         error: None,
                         overlay: Vec::new(),
+                        note_label_overrides: Vec::new(),
                         top_bar_buttons: Vec::new(),
+                        top_bar_expanded: false,
+                        track_badges: Vec::new(),
                     });
                 }
                 Err(err) => self
@@ -420,8 +515,11 @@ impl PluginManager {
         Ok(())
     }
 
-    pub fn dispatch_event(&mut self, event: &PluginEvent) {
-        if let PluginEvent::SongLoaded { song } = event {
+    /// Dispatch an event to all active plugins. Returns true when at least one
+    /// plugin explicitly consumed the event; consumption is meaningful only for
+    /// input events.
+    pub fn dispatch_event(&mut self, event: &PluginEvent) -> bool {
+        if let PluginEvent::SongLoaded { song } | PluginEvent::SongSelected { song } = event {
             self.current_song_key = (!song.song_key.is_empty()).then(|| song.song_key.clone());
         }
 
@@ -431,39 +529,47 @@ impl PluginManager {
         ) {
             // Waterfall overlays contain song- and time-dependent geometry. Never
             // carry an overlay produced for one song into another song merely
-            // because a plugin does not explicitly clear it.
+            // because a plugin does not explicitly clear it. Top-bar expansion is
+            // likewise transient plugin UI state rather than a persistent preference.
             for entry in &mut self.plugins {
                 entry.overlay.clear();
+                entry.note_label_overrides.clear();
+                entry.top_bar_expanded = false;
             }
         }
 
+        let mut consumed = false;
         for index in 0..self.plugins.len() {
-            self.dispatch_to_index(index, event);
+            consumed |= self.dispatch_to_index(index, event);
         }
 
         // Plugins may still save data while handling SongUnloaded itself. After
-        // that event has been delivered there is no current song, so later generic
-        // actions must not be able to write to the old song key accidentally.
+        // that event has been delivered there is no current playback song. A
+        // subsequent SongSelected event will establish menu-selection context again.
         if matches!(event, PluginEvent::SongUnloaded { .. }) {
             self.current_song_key = None;
         }
+
+        consumed
     }
 
-    pub fn dispatch_event_to(&mut self, plugin_id: &str, event: &PluginEvent) {
+    /// Dispatch an event to one plugin. Returns true when it explicitly consumed
+    /// the event; consumption is meaningful only for input events.
+    pub fn dispatch_event_to(&mut self, plugin_id: &str, event: &PluginEvent) -> bool {
         let Some(index) = self
             .plugins
             .iter()
             .position(|entry| entry.manifest.id == plugin_id)
         else {
             log::warn!("ignoring event for unknown plugin {plugin_id}");
-            return;
+            return false;
         };
-        self.dispatch_to_index(index, event);
+        self.dispatch_to_index(index, event)
     }
 
-    fn dispatch_to_index(&mut self, index: usize, event: &PluginEvent) {
+    fn dispatch_to_index(&mut self, index: usize, event: &PluginEvent) -> bool {
         if self.plugins[index].runtime.is_none() {
-            return;
+            return false;
         }
 
         let prepared_event = {
@@ -471,7 +577,7 @@ impl PluginManager {
             self.prepare_event(event, entry)
         };
         let Some(prepared_event) = prepared_event else {
-            return;
+            return false;
         };
 
         let result = {
@@ -485,10 +591,19 @@ impl PluginManager {
 
         let plugin_id = self.plugins[index].manifest.id.clone();
         match result {
-            Ok(actions) => self.process_actions(&plugin_id, actions),
+            Ok(response) => {
+                let actions_valid = self.process_actions(&plugin_id, response.actions);
+                actions_valid
+                    && response.consume_input
+                    && matches!(
+                        prepared_event,
+                        PluginEvent::PointerInput { .. } | PluginEvent::KeyboardInput { .. }
+                    )
+            }
             Err(err) => {
                 let message = format!("plugin event handling failed: {err:#}");
                 self.disable_plugin_at(index, message);
+                false
             }
         }
     }
@@ -496,7 +611,12 @@ impl PluginManager {
     fn prepare_event(&self, event: &PluginEvent, entry: &PluginEntry) -> Option<PluginEvent> {
         match event {
             PluginEvent::PluginEnabled => Some(event.clone()),
-            PluginEvent::SongLoaded { song } => {
+            PluginEvent::SongLoaded { song } | PluginEvent::SongSelected { song } => {
+                let selected = matches!(event, PluginEvent::SongSelected { .. });
+                if selected && entry.manifest.api_version < 3 {
+                    return None;
+                }
+
                 let mut song = song.clone();
 
                 if !entry.has_permission(permissions::SONG_READ) {
@@ -519,7 +639,11 @@ impl PluginManager {
                     None
                 };
 
-                Some(PluginEvent::SongLoaded { song })
+                Some(if selected {
+                    PluginEvent::SongSelected { song }
+                } else {
+                    PluginEvent::SongLoaded { song }
+                })
             }
             PluginEvent::SongUnloaded { .. } => {
                 // API v1 plugins do not know this variant and must never receive it.
@@ -541,10 +665,32 @@ impl PluginManager {
             PluginEvent::PointerInput { .. } => entry
                 .has_permission(permissions::WATERFALL_INPUT)
                 .then(|| event.clone()),
+            PluginEvent::KeyboardInput { .. } => entry
+                .has_permission(permissions::KEYBOARD_INPUT)
+                .then(|| event.clone()),
+            PluginEvent::FileImportFinished { .. } => entry
+                .has_permission(permissions::FILE_IMPORT)
+                .then(|| event.clone()),
+            PluginEvent::FileExportFinished { .. } => entry
+                .has_permission(permissions::FILE_EXPORT)
+                .then(|| event.clone()),
             PluginEvent::TopBarButtonClicked { button_id } => entry
                 .top_bar_buttons
                 .iter()
                 .any(|button| button.button_id == *button_id)
+                .then(|| event.clone()),
+            PluginEvent::TrackBadgeClicked {
+                song_key,
+                track_id,
+                badge_id,
+            } => entry
+                .track_badges
+                .iter()
+                .any(|badge| {
+                    badge.song_key == *song_key
+                        && badge.track_id == *track_id
+                        && badge.badge_id == *badge_id
+                })
                 .then(|| event.clone()),
         }
     }
@@ -567,7 +713,10 @@ impl PluginManager {
         self.plugins[index].error = None;
         self.plugins[index].runtime = None;
         self.plugins[index].overlay.clear();
+        self.plugins[index].note_label_overrides.clear();
         self.plugins[index].top_bar_buttons.clear();
+        self.plugins[index].top_bar_expanded = false;
+        self.plugins[index].track_badges.clear();
 
         match PluginRuntime::start(&manifest, &wasm_path, &self.host_version) {
             Ok((runtime, actions)) => {
@@ -586,7 +735,10 @@ impl PluginManager {
         // Dropping the runtime invokes the plugin's optional shutdown export.
         self.plugins[index].runtime = None;
         self.plugins[index].overlay.clear();
+        self.plugins[index].note_label_overrides.clear();
         self.plugins[index].top_bar_buttons.clear();
+        self.plugins[index].top_bar_expanded = false;
+        self.plugins[index].track_badges.clear();
     }
 
     fn disable_plugin_at(&mut self, index: usize, message: String) {
@@ -597,22 +749,25 @@ impl PluginManager {
         self.plugins[index].error = Some(message);
         self.plugins[index].runtime = None;
         self.plugins[index].overlay.clear();
+        self.plugins[index].note_label_overrides.clear();
         self.plugins[index].top_bar_buttons.clear();
+        self.plugins[index].top_bar_expanded = false;
+        self.plugins[index].track_badges.clear();
     }
 
-    fn process_actions(&mut self, plugin_id: &str, actions: Vec<PluginAction>) {
+    fn process_actions(&mut self, plugin_id: &str, actions: Vec<PluginAction>) -> bool {
         let Some(index) = self
             .plugins
             .iter()
             .position(|entry| entry.manifest.id == plugin_id)
         else {
-            return;
+            return false;
         };
 
         for action in actions {
             if let Err(reason) = validate_action(&self.plugins[index], &action) {
                 self.disable_plugin_at(index, format!("capability violation: {reason}"));
-                return;
+                return false;
             }
 
             match action {
@@ -631,6 +786,9 @@ impl PluginManager {
                 }
                 PluginAction::SetOverlay { commands } => {
                     self.plugins[index].overlay = commands;
+                }
+                PluginAction::SetNoteLabelOverrides { notes } => {
+                    self.plugins[index].note_label_overrides = notes;
                 }
                 PluginAction::SaveSongData { data } => {
                     let Some(song_key) = self.current_song_key.clone() else {
@@ -671,8 +829,71 @@ impl PluginManager {
                         .top_bar_buttons
                         .retain(|button| button.button_id != button_id);
                 }
+                PluginAction::SetTopBarExpanded { expanded } => {
+                    self.plugins[index].top_bar_expanded = expanded;
+                }
+                PluginAction::PausePlayback => {
+                    self.host_requests.push(PluginHostRequest::PausePlayback {
+                        plugin_id: plugin_id.into(),
+                    });
+                }
+                PluginAction::RequestImport {
+                    request_id,
+                    filter_name,
+                    extensions,
+                } => {
+                    self.host_requests.push(PluginHostRequest::ImportFile {
+                        plugin_id: plugin_id.into(),
+                        request_id,
+                        filter_name,
+                        extensions,
+                    });
+                }
+                PluginAction::RequestExport {
+                    request_id,
+                    suggested_file_name,
+                    data,
+                } => {
+                    self.host_requests.push(PluginHostRequest::ExportFile {
+                        plugin_id: plugin_id.into(),
+                        request_id,
+                        suggested_file_name,
+                        data,
+                    });
+                }
+                PluginAction::SetTrackBadge {
+                    song_key,
+                    track_id,
+                    badge_id,
+                    label,
+                    color,
+                } => {
+                    if let Some(existing) =
+                        self.plugins[index].track_badges.iter_mut().find(|badge| {
+                            badge.song_key == song_key
+                                && badge.track_id == track_id
+                                && badge.badge_id == badge_id
+                        })
+                    {
+                        existing.label = label;
+                        existing.color = color;
+                    } else {
+                        self.plugins[index].track_badges.push(RegisteredTrackBadge {
+                            song_key,
+                            track_id,
+                            badge_id,
+                            label,
+                            color,
+                        });
+                    }
+                }
+                PluginAction::ClearTrackBadges => {
+                    self.plugins[index].track_badges.clear();
+                }
             }
         }
+
+        true
     }
 
     fn push_status_message(&mut self, message: String) {
@@ -757,6 +978,29 @@ fn validate_action(entry: &PluginEntry, action: &PluginAction) -> Result<(), Str
             }
             Ok(())
         }
+        PluginAction::SetNoteLabelOverrides { notes } => {
+            if !entry.has_permission(permissions::WATERFALL_OVERLAY) {
+                return Err(format!(
+                    "SetNoteLabelOverrides requires the {} permission",
+                    permissions::WATERFALL_OVERLAY
+                ));
+            }
+            if notes.len() > MAX_NOTE_LABEL_OVERRIDES {
+                return Err(format!(
+                    "note-label override list has {} entries; the limit is {MAX_NOTE_LABEL_OVERRIDES}",
+                    notes.len()
+                ));
+            }
+            if notes
+                .iter()
+                .any(|note| !note.height.is_finite() || !(0.0..=200.0).contains(&note.height))
+            {
+                return Err(
+                    "note-label override heights must be finite values between 0 and 200".into(),
+                );
+            }
+            Ok(())
+        }
         PluginAction::SaveSongData { data } => {
             if !entry.has_permission(permissions::STORAGE_SONG_DATA) {
                 return Err(format!(
@@ -801,7 +1045,156 @@ fn validate_action(entry: &PluginEntry, action: &PluginAction) -> Result<(), Str
             }
             validate_ui_id(button_id)
         }
+        PluginAction::SetTopBarExpanded { .. } => {
+            if entry.has_permission(permissions::UI_TOP_BAR) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "SetTopBarExpanded requires the {} permission",
+                    permissions::UI_TOP_BAR
+                ))
+            }
+        }
+        PluginAction::PausePlayback => {
+            if entry.has_permission(permissions::PLAYBACK_PAUSE) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "PausePlayback requires the {} permission",
+                    permissions::PLAYBACK_PAUSE
+                ))
+            }
+        }
+        PluginAction::RequestImport {
+            request_id,
+            filter_name,
+            extensions,
+        } => {
+            if !entry.has_permission(permissions::FILE_IMPORT) {
+                return Err(format!(
+                    "RequestImport requires the {} permission",
+                    permissions::FILE_IMPORT
+                ));
+            }
+            validate_ui_id(request_id)?;
+            if filter_name.trim().is_empty()
+                || filter_name.chars().count() > MAX_FILE_FILTER_NAME_CHARS
+            {
+                return Err(format!(
+                    "file filter names must be non-empty and at most {MAX_FILE_FILTER_NAME_CHARS} characters"
+                ));
+            }
+            if extensions.is_empty() || extensions.len() > MAX_FILE_EXTENSIONS {
+                return Err(format!(
+                    "file imports must declare 1-{MAX_FILE_EXTENSIONS} extensions"
+                ));
+            }
+            for (index, extension) in extensions.iter().enumerate() {
+                if extension.is_empty()
+                    || extension.len() > MAX_FILE_EXTENSION_CHARS
+                    || !extension
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+                {
+                    return Err(
+                        "file extensions must use 1-12 lowercase ASCII letters/digits".into(),
+                    );
+                }
+                if extensions[..index].contains(extension) {
+                    return Err(format!("duplicate file extension {extension:?}"));
+                }
+            }
+            Ok(())
+        }
+        PluginAction::RequestExport {
+            request_id,
+            suggested_file_name,
+            data,
+        } => {
+            if !entry.has_permission(permissions::FILE_EXPORT) {
+                return Err(format!(
+                    "RequestExport requires the {} permission",
+                    permissions::FILE_EXPORT
+                ));
+            }
+            validate_ui_id(request_id)?;
+            validate_export_file_name(suggested_file_name)?;
+            if data.len() > MAX_PLUGIN_FILE_BYTES {
+                return Err(format!(
+                    "export data exceeds the {MAX_PLUGIN_FILE_BYTES} byte limit"
+                ));
+            }
+            Ok(())
+        }
+        PluginAction::SetTrackBadge {
+            song_key,
+            track_id,
+            badge_id,
+            label,
+            ..
+        } => {
+            if !entry.has_permission(permissions::UI_TRACK_BADGES) {
+                return Err(format!(
+                    "SetTrackBadge requires the {} permission",
+                    permissions::UI_TRACK_BADGES
+                ));
+            }
+            validate_song_key(song_key)?;
+            validate_ui_id(badge_id)?;
+            if label.trim().is_empty() || label.chars().count() > MAX_TRACK_BADGE_LABEL_CHARS {
+                return Err(format!(
+                    "track badge labels must be non-empty and at most {MAX_TRACK_BADGE_LABEL_CHARS} characters"
+                ));
+            }
+            let already_registered = entry.track_badges.iter().any(|badge| {
+                badge.song_key == *song_key
+                    && badge.track_id == *track_id
+                    && badge.badge_id == *badge_id
+            });
+            if !already_registered && entry.track_badges.len() >= MAX_TRACK_BADGES_PER_PLUGIN {
+                return Err(format!(
+                    "plugins may register at most {MAX_TRACK_BADGES_PER_PLUGIN} track badges"
+                ));
+            }
+            Ok(())
+        }
+        PluginAction::ClearTrackBadges => {
+            if entry.has_permission(permissions::UI_TRACK_BADGES) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "ClearTrackBadges requires the {} permission",
+                    permissions::UI_TRACK_BADGES
+                ))
+            }
+        }
     }
+}
+
+fn validate_song_key(song_key: &str) -> Result<(), String> {
+    if song_key.is_empty() || song_key.len() > MAX_SONG_KEY_CHARS {
+        return Err(format!(
+            "song keys must be between 1 and {MAX_SONG_KEY_CHARS} bytes"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_export_file_name(file_name: &str) -> Result<(), String> {
+    if file_name.trim().is_empty() || file_name.chars().count() > MAX_EXPORT_FILE_NAME_CHARS {
+        return Err(format!(
+            "export file names must be non-empty and at most {MAX_EXPORT_FILE_NAME_CHARS} characters"
+        ));
+    }
+    if file_name
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '/' | '\\'))
+    {
+        return Err(
+            "export file names must not contain path separators or control characters".into(),
+        );
+    }
+    Ok(())
 }
 
 fn validate_overlay_command(command: &OverlayCommand) -> Result<(), String> {
@@ -896,7 +1289,7 @@ mod tests {
                 version: "0.1.0".into(),
                 description: None,
                 authors: Vec::new(),
-                api_version: 2,
+                api_version: 3,
                 wasm: "test.wasm".into(),
                 permissions: permissions.iter().map(|p| p.to_string()).collect(),
             },
@@ -905,7 +1298,10 @@ mod tests {
             runtime: None,
             error: None,
             overlay: Vec::new(),
+            note_label_overrides: Vec::new(),
             top_bar_buttons: Vec::new(),
+            top_bar_expanded: false,
+            track_badges: Vec::new(),
         }
     }
 
@@ -1016,6 +1412,91 @@ mod tests {
                 },
             )
             .is_ok()
+        );
+    }
+
+    #[test]
+    fn v3_actions_are_capability_checked_and_validated() {
+        assert!(validate_action(&entry(&[]), &PluginAction::PausePlayback).is_err());
+        assert!(
+            validate_action(
+                &entry(&[permissions::PLAYBACK_PAUSE]),
+                &PluginAction::PausePlayback,
+            )
+            .is_ok()
+        );
+
+        let import = PluginAction::RequestImport {
+            request_id: "import".into(),
+            filter_name: "JSON".into(),
+            extensions: vec!["json".into()],
+        };
+        assert!(validate_action(&entry(&[]), &import).is_err());
+        assert!(validate_action(&entry(&[permissions::FILE_IMPORT]), &import).is_ok());
+        let bad_import = PluginAction::RequestImport {
+            request_id: "import".into(),
+            filter_name: "JSON".into(),
+            extensions: vec!["JSON".into()],
+        };
+        assert!(validate_action(&entry(&[permissions::FILE_IMPORT]), &bad_import).is_err());
+
+        let export = PluginAction::RequestExport {
+            request_id: "export".into(),
+            suggested_file_name: "data.json".into(),
+            data: "{}".into(),
+        };
+        assert!(validate_action(&entry(&[]), &export).is_err());
+        assert!(validate_action(&entry(&[permissions::FILE_EXPORT]), &export).is_ok());
+        let bad_export = PluginAction::RequestExport {
+            request_id: "export".into(),
+            suggested_file_name: "../data.json".into(),
+            data: "{}".into(),
+        };
+        assert!(validate_action(&entry(&[permissions::FILE_EXPORT]), &bad_export).is_err());
+
+        let badge = PluginAction::SetTrackBadge {
+            song_key: "sha256:test".into(),
+            track_id: 0,
+            badge_id: "hand".into(),
+            label: "L".into(),
+            color: [80, 120, 200],
+        };
+        assert!(validate_action(&entry(&[]), &badge).is_err());
+        assert!(validate_action(&entry(&[permissions::UI_TRACK_BADGES]), &badge).is_ok());
+
+        assert!(
+            validate_action(
+                &entry(&[]),
+                &PluginAction::SetTopBarExpanded { expanded: true },
+            )
+            .is_err()
+        );
+        assert!(
+            validate_action(
+                &entry(&[permissions::UI_TOP_BAR]),
+                &PluginAction::SetTopBarExpanded { expanded: true },
+            )
+            .is_ok()
+        );
+
+        let overrides = PluginAction::SetNoteLabelOverrides {
+            notes: vec![neothesia_plugin_api::NoteLabelOverride {
+                track_id: 0,
+                note_id: 1,
+                height: 18.0,
+            }],
+        };
+        assert!(validate_action(&entry(&[]), &overrides).is_err());
+        assert!(validate_action(&entry(&[permissions::WATERFALL_OVERLAY]), &overrides,).is_ok());
+        let bad_overrides = PluginAction::SetNoteLabelOverrides {
+            notes: vec![neothesia_plugin_api::NoteLabelOverride {
+                track_id: 0,
+                note_id: 1,
+                height: f32::NAN,
+            }],
+        };
+        assert!(
+            validate_action(&entry(&[permissions::WATERFALL_OVERLAY]), &bad_overrides,).is_err()
         );
     }
 }

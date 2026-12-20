@@ -48,6 +48,7 @@ impl super::MenuScene {
         });
 
         if let Some(song) = self.state.song.as_mut() {
+            let song_key = crate::plugin_integration::song_key(&song.file);
             nuon::scroll("tracks_scroll")
                 .scissor_size(win_w, (win_h - bottom_bar_h).max(0.0))
                 .build(ui, |ui| {
@@ -78,6 +79,9 @@ impl super::MenuScene {
                                     };
 
                                     let config = &song.config.tracks[track.track_id];
+                                    let badges = ctx
+                                        .plugin_manager
+                                        .track_badges(&song_key, track.track_id);
 
                                     match self::track_card(
                                         ctx,
@@ -88,12 +92,26 @@ impl super::MenuScene {
                                         }),
                                         track,
                                         config,
+                                        &badges,
                                     ) {
                                         TrackCardEvent::PlayerConfig(player) => {
                                             song.config.tracks[track.track_id].player = player;
                                         }
                                         TrackCardEvent::SetVisible(visible) => {
                                             song.config.tracks[track.track_id].visible = visible;
+                                        }
+                                        TrackCardEvent::TrackBadgeClicked {
+                                            plugin_id,
+                                            badge_id,
+                                        } => {
+                                            ctx.plugin_manager.dispatch_event_to(
+                                                &plugin_id,
+                                                &neothesia_plugin_host::api::PluginEvent::TrackBadgeClicked {
+                                                    song_key: song_key.clone(),
+                                                    track_id: track.track_id,
+                                                    badge_id,
+                                                },
+                                            );
                                         }
                                         TrackCardEvent::Idle => {}
                                     }
@@ -151,6 +169,7 @@ impl CardsLayout {
 enum TrackCardEvent {
     PlayerConfig(PlayerConfig),
     SetVisible(bool),
+    TrackBadgeClicked { plugin_id: String, badge_id: String },
     Idle,
 }
 
@@ -160,6 +179,7 @@ fn track_card(
     id: impl Into<nuon::Id>,
     track: &MidiTrack,
     config: &TrackConfig,
+    badges: &[neothesia_plugin_host::PluginTrackBadge],
 ) -> TrackCardEvent {
     let card_w = CARD_W;
     let card_h = CARD_H;
@@ -229,12 +249,65 @@ fn track_card(
             res = TrackCardEvent::SetVisible(!config.visible);
         }
 
+        const MAX_VISIBLE_BADGES: usize = 4;
+        const BADGE_SIZE: f32 = 26.0;
+        const BADGE_GAP: f32 = 4.0;
+
+        let visible_badges = badges.len().min(MAX_VISIBLE_BADGES);
+        if visible_badges > 0 {
+            let badges_w = visible_badges as f32 * BADGE_SIZE
+                + visible_badges.saturating_sub(1) as f32 * BADGE_GAP;
+            nuon::translate()
+                .pos(inner_card_w - badges_w, 0.0)
+                .build(ui, |ui| {
+                    for (index, badge) in badges.iter().take(MAX_VISIBLE_BADGES).enumerate() {
+                        let color = nuon::Color::new_u8(
+                            badge.color[0],
+                            badge.color[1],
+                            badge.color[2],
+                            1.0,
+                        );
+                        let hover_color = nuon::Color::new(
+                            (color.r + 0.08).min(1.0),
+                            (color.g + 0.08).min(1.0),
+                            (color.b + 0.08).min(1.0),
+                            1.0,
+                        );
+                        if nuon::button()
+                            .id(nuon::Id::hash_with(|h| {
+                                id.as_raw().hash(h);
+                                "plugin-badge".hash(h);
+                                badge.plugin_id.hash(h);
+                                badge.badge_id.hash(h);
+                            }))
+                            .x(index as f32 * (BADGE_SIZE + BADGE_GAP))
+                            .size(BADGE_SIZE, BADGE_SIZE)
+                            .color(color)
+                            .hover_color(hover_color)
+                            .preseed_color(color)
+                            .border_radius([6.0; 4])
+                            .label(badge.label.clone())
+                            .build(ui)
+                        {
+                            res = TrackCardEvent::TrackBadgeClicked {
+                                plugin_id: badge.plugin_id.clone(),
+                                badge_id: badge.badge_id.clone(),
+                            };
+                        }
+                    }
+                });
+        }
+
         let btn_w = inner_card_w / 3.0;
 
         let labels_x = icon_size + 15.0;
         nuon::translate().x(labels_x).build(ui, |ui| {
             let label_h = icon_size / 2.0;
-            let label_w = inner_card_w - labels_x;
+            let label_w = if badges.is_empty() {
+                inner_card_w - labels_x
+            } else {
+                (inner_card_w - labels_x - 118.0).max(40.0)
+            };
 
             nuon::label()
                 .size(label_w, label_h)

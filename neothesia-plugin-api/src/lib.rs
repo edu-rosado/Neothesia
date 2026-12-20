@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 pub const PLUGIN_MANIFEST_FORMAT: &str = "neothesia-plugin";
 pub const PLUGIN_MANIFEST_VERSION: u32 = 1;
 pub const MIN_PLUGIN_API_VERSION: u32 = 1;
-pub const PLUGIN_API_VERSION: u32 = 2;
+pub const PLUGIN_API_VERSION: u32 = 3;
 
 pub const PLUGIN_INIT_EXPORT: &str = "neothesia_plugin_init";
 pub const PLUGIN_SHUTDOWN_EXPORT: &str = "neothesia_plugin_shutdown";
@@ -14,9 +14,18 @@ pub const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 pub const MAX_PLUGIN_SONG_DATA_BYTES: usize = 1024 * 1024;
 pub const MAX_OVERLAY_COMMANDS: usize = 512;
 pub const MAX_OVERLAY_TEXT_CHARS: usize = 256;
+pub const MAX_NOTE_LABEL_OVERRIDES: usize = 512;
 pub const MAX_TOP_BAR_BUTTONS_PER_PLUGIN: usize = 4;
 pub const MAX_TOP_BAR_BUTTON_LABEL_CHARS: usize = 16;
 pub const MAX_UI_ID_CHARS: usize = 64;
+pub const MAX_PLUGIN_FILE_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_FILE_EXTENSIONS: usize = 8;
+pub const MAX_FILE_EXTENSION_CHARS: usize = 12;
+pub const MAX_FILE_FILTER_NAME_CHARS: usize = 64;
+pub const MAX_EXPORT_FILE_NAME_CHARS: usize = 128;
+pub const MAX_TRACK_BADGES_PER_PLUGIN: usize = 256;
+pub const MAX_TRACK_BADGE_LABEL_CHARS: usize = 8;
+pub const MAX_SONG_KEY_CHARS: usize = 128;
 
 pub mod permissions {
     /// Read the full track and note snapshot when a song is loaded.
@@ -31,15 +40,41 @@ pub mod permissions {
     pub const UI_TOP_BAR: &str = "ui.top_bar";
     /// Load and save plugin-owned opaque JSON data for the current song.
     pub const STORAGE_SONG_DATA: &str = "storage.song_data";
+    /// Ask the host to pause playback. This deliberately does not grant resume control.
+    pub const PLAYBACK_PAUSE: &str = "playback.pause";
+    /// Receive keyboard presses/releases in the playing scene.
+    pub const KEYBOARD_INPUT: &str = "keyboard.input";
+    /// Ask the host to offer a user-mediated file import dialog and receive the selected text file.
+    pub const FILE_IMPORT: &str = "file.import";
+    /// Ask the host to offer a user-mediated file export dialog and write plugin-supplied text.
+    pub const FILE_EXPORT: &str = "file.export";
+    /// Contribute small declarative badges/buttons to track cards in the track-selection page.
+    pub const UI_TRACK_BADGES: &str = "ui.track_badges";
 
-    pub const ALL: [&str; 6] = [
+    pub const ALL: [&str; 11] = [
         SONG_READ,
         PLAYBACK_READ,
         WATERFALL_OVERLAY,
         WATERFALL_INPUT,
         UI_TOP_BAR,
         STORAGE_SONG_DATA,
+        PLAYBACK_PAUSE,
+        KEYBOARD_INPUT,
+        FILE_IMPORT,
+        FILE_EXPORT,
+        UI_TRACK_BADGES,
     ];
+
+    pub fn introduced_in(permission: &str) -> Option<u32> {
+        match permission {
+            SONG_READ | PLAYBACK_READ | WATERFALL_OVERLAY | WATERFALL_INPUT | UI_TOP_BAR
+            | STORAGE_SONG_DATA => Some(2),
+            PLAYBACK_PAUSE | KEYBOARD_INPUT | FILE_IMPORT | FILE_EXPORT | UI_TRACK_BADGES => {
+                Some(3)
+            }
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -122,10 +157,15 @@ fn validate_permissions(api_version: u32, permissions: &[String]) -> Result<(), 
     }
 
     for (index, permission) in permissions.iter().enumerate() {
-        if !permissions::ALL.contains(&permission.as_str()) {
+        let Some(introduced_in) = permissions::introduced_in(permission) else {
             return Err(format!(
                 "unknown plugin permission {permission:?}; known permissions are: {}",
                 permissions::ALL.join(", ")
+            ));
+        };
+        if introduced_in > api_version {
+            return Err(format!(
+                "plugin permission {permission:?} requires API version {introduced_in} or newer"
             ));
         }
 
@@ -214,6 +254,11 @@ pub struct PluginNote {
     pub start_ms: f64,
     pub end_ms: f64,
     pub duration_ms: f64,
+    /// Exact parsed timing in nanoseconds. Millisecond float fields are retained
+    /// for convenience, but annotation/fingerprint formats should prefer these integers.
+    pub start_ns: u64,
+    pub end_ns: u64,
+    pub duration_ns: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -325,20 +370,87 @@ pub struct PointerInput {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KeyboardInput {
+    pub song_key: String,
+    pub phase: PointerPhase,
+    /// Stable host-normalized key name such as `escape`, `space`, `enter`,
+    /// `backspace`, `delete`, `arrow_up`, or lowercase text like `1` or `a`.
+    pub key: String,
+    /// Text produced by the key when the platform reports it.
+    pub text: Option<String>,
+    pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub super_key: bool,
+    pub repeat: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum PluginImportResult {
+    Loaded { content: String },
+    Canceled,
+    Failed { message: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum PluginExportResult {
+    Saved,
+    Canceled,
+    Failed { message: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PluginEvent {
     PluginEnabled,
-    SongLoaded { song: SongSummary },
-    SongUnloaded { song_key: String },
-    PlaybackFrame { frame: PlaybackFrame },
-    PointerInput { pointer: PointerInput },
-    TopBarButtonClicked { button_id: String },
+    /// A song is selected in the menu, before playback necessarily starts.
+    /// API v3 and newer only.
+    SongSelected {
+        song: SongSummary,
+    },
+    SongLoaded {
+        song: SongSummary,
+    },
+    SongUnloaded {
+        song_key: String,
+    },
+    PlaybackFrame {
+        frame: PlaybackFrame,
+    },
+    PointerInput {
+        pointer: PointerInput,
+    },
+    KeyboardInput {
+        input: KeyboardInput,
+    },
+    FileImportFinished {
+        request_id: String,
+        result: PluginImportResult,
+    },
+    FileExportFinished {
+        request_id: String,
+        result: PluginExportResult,
+    },
+    TopBarButtonClicked {
+        button_id: String,
+    },
+    TrackBadgeClicked {
+        song_key: String,
+        track_id: usize,
+        badge_id: String,
+    },
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PluginCallResponse {
     #[serde(default)]
     pub actions: Vec<PluginAction>,
+    /// Set while handling an input event to prevent Neothesia's built-in handlers
+    /// from also processing that same event. Ignored for non-input events.
+    #[serde(default)]
+    pub consume_input: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -379,6 +491,16 @@ pub enum OverlayCommand {
     },
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct NoteLabelOverride {
+    pub track_id: usize,
+    pub note_id: u32,
+    /// Logical vertical space occupied at the note head by plugin-rendered content.
+    /// The host uses this to move or omit built-in note-name labels so they do not
+    /// collide with higher-priority plugin labels such as finger numbers.
+    pub height: f32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PluginAction {
@@ -394,6 +516,12 @@ pub enum PluginAction {
     SetOverlay {
         commands: Vec<OverlayCommand>,
     },
+    /// Declare which visible note heads are occupied by plugin-rendered labels.
+    /// This is normally updated together with SetOverlay. Entries for notes that
+    /// are not visible or annotated are harmless and ignored by the host.
+    SetNoteLabelOverrides {
+        notes: Vec<NoteLabelOverride>,
+    },
     /// Save an opaque JSON-encoded string in plugin-owned storage for the current song.
     SaveSongData {
         data: String,
@@ -405,6 +533,36 @@ pub enum PluginAction {
     UnregisterTopBarButton {
         button_id: String,
     },
+    /// Keep the playing-scene top bar expanded while a plugin-owned menu or
+    /// dialog anchored beneath it is open. Plugins must set this back to false;
+    /// the host also clears it whenever the plugin stops or the song is unloaded.
+    SetTopBarExpanded {
+        expanded: bool,
+    },
+    /// Ask the host to pause playback. There is intentionally no resume action.
+    PausePlayback,
+    /// Ask the host to show a user-mediated import dialog for a text file.
+    RequestImport {
+        request_id: String,
+        filter_name: String,
+        extensions: Vec<String>,
+    },
+    /// Ask the host to show a user-mediated save dialog and write UTF-8 text.
+    RequestExport {
+        request_id: String,
+        suggested_file_name: String,
+        data: String,
+    },
+    /// Add or replace a small plugin badge/button on one track card.
+    SetTrackBadge {
+        song_key: String,
+        track_id: usize,
+        badge_id: String,
+        label: String,
+        color: [u8; 3],
+    },
+    /// Remove all track badges owned by this plugin.
+    ClearTrackBadges,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -437,7 +595,7 @@ mod tests {
     }
 
     #[test]
-    fn accepts_v1_without_permissions_and_v2_with_known_permissions() {
+    fn accepts_v1_without_permissions_and_v2_or_v3_with_known_permissions() {
         assert!(manifest(1, &[]).validate().is_ok());
         assert!(manifest(2, &[]).validate().is_ok());
         assert!(
@@ -455,6 +613,20 @@ mod tests {
             .validate()
             .is_ok()
         );
+        assert!(
+            manifest(
+                3,
+                &[
+                    permissions::PLAYBACK_PAUSE,
+                    permissions::KEYBOARD_INPUT,
+                    permissions::FILE_IMPORT,
+                    permissions::FILE_EXPORT,
+                    permissions::UI_TRACK_BADGES,
+                ],
+            )
+            .validate()
+            .is_ok()
+        );
     }
 
     #[test]
@@ -466,7 +638,12 @@ mod tests {
                 .validate()
                 .is_err()
         );
-        assert!(manifest(3, &[]).validate().is_err());
+        assert!(
+            manifest(2, &[permissions::KEYBOARD_INPUT])
+                .validate()
+                .is_err()
+        );
+        assert!(manifest(4, &[]).validate().is_err());
     }
 
     #[test]

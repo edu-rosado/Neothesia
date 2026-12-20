@@ -81,6 +81,7 @@ pub struct MenuScene {
 
 impl MenuScene {
     pub fn new(ctx: &mut Context, song: Option<Song>) -> Self {
+        let selected_song_summary = song.as_ref().map(crate::plugin_integration::song_summary);
         let iced_state = UiState::new(ctx, song);
 
         let quad_pipeline = ctx.quad_renderer_factory.new_renderer();
@@ -95,7 +96,7 @@ impl MenuScene {
             logo,
         ));
 
-        Self {
+        let scene = Self {
             bg_pipeline: BgPipeline::new(&ctx.gpu),
             text_renderer,
             state: iced_state,
@@ -109,7 +110,14 @@ impl MenuScene {
             quad_pipeline,
             nuon: nuon::Ui::new(),
             midi_input_state: MidiInputState::default(),
+        };
+
+        if let Some(song) = selected_song_summary {
+            ctx.plugin_manager
+                .dispatch_event(&neothesia_plugin_host::api::PluginEvent::SongSelected { song });
         }
+
+        scene
     }
 
     fn main_ui(&mut self, ctx: &mut Context) {
