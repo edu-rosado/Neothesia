@@ -4,9 +4,16 @@
   "id": "neothesia.example-plugin",
   "name": "Example Plugin",
   "version": "0.1.0",
-  "description": "Reference plugin that verifies the Neothesia plugin loading pipeline.",
+  "description": "Reference plugin that exercises the API v2 overlay, input, UI, and storage capabilities.",
   "authors": ["Neothesia contributors"],
-  "api_version": 1,
+  "api_version": 2,
   "wasm": "neothesia_example_plugin.wasm",
-  "permissions": []
+  "permissions": [
+    "song.read",
+    "playback.read",
+    "waterfall.overlay",
+    "waterfall.input",
+    "ui.top_bar",
+    "storage.song_data"
+  ]
 }

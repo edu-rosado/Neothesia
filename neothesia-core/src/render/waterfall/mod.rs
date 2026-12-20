@@ -32,6 +32,10 @@ impl NoteList {
     fn len(&self) -> usize {
         self.inner.len()
     }
+
+    pub fn as_slice(&self) -> &[MidiNote] {
+        &self.inner
+    }
 }
 
 pub struct WaterfallRenderer {

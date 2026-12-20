@@ -31,14 +31,14 @@ impl PluginRuntime {
             .with_context(|| format!("failed to read plugin WASM file {}", wasm_path.display()))?;
 
         let extism_manifest = extism::Manifest::new([extism::Wasm::data(wasm)])
-            .with_memory_max(256)
+            .with_memory_max(1024)
             .disallow_all_hosts()
-            .with_timeout(Duration::from_millis(250));
+            .with_timeout(Duration::from_millis(50));
 
         let plugin = extism::PluginBuilder::new(extism_manifest)
             .with_wasi(false)
-            .with_fuel_limit(1_000_000)
-            .with_initialization_fuel_limit(5_000_000)
+            .with_fuel_limit(100_000_000)
+            .with_initialization_fuel_limit(50_000_000)
             .build()
             .context("failed to instantiate plugin WASM module")?;
 

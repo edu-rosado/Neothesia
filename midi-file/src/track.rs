@@ -21,6 +21,11 @@ pub struct ProgramEvent {
 
 #[derive(Debug, Clone)]
 pub struct MidiNote {
+    /// Stable identifier within this track for a given parsed MIDI file.
+    ///
+    /// Plugins and annotation files should use `(track_id, id)` as the complete
+    /// note identity rather than relying on pitch and timestamp alone.
+    pub id: u32,
     pub start: Duration,
     pub end: Duration,
     pub duration: Duration,
@@ -57,12 +62,16 @@ impl MidiTrack {
             events,
             EventsBuilder {
                 programs,
-                notes,
+                mut notes,
                 has_drums,
                 has_other_than_drums,
                 ..
             },
         ) = build(track_id, track_color_id, tempo_track, track_events);
+
+        for (id, note) in notes.iter_mut().enumerate() {
+            note.id = id as u32;
+        }
 
         Self {
             track_id,
@@ -115,6 +124,8 @@ impl EventsBuilder {
             let duration = end - start;
 
             let note = MidiNote {
+                // Assigned sequentially after parsing, once the final note order is known.
+                id: 0,
                 start,
                 end,
                 duration,

@@ -240,6 +240,61 @@ impl TopBar {
                 {
                     this.player.pause_resume();
                 }
+
+                let plugin_buttons = ctx.plugin_manager.top_bar_buttons();
+                let max_plugin_width = ctx.window_state.logical_size.width / 3.0;
+                let mut used_plugin_width = 0.0;
+
+                for button in plugin_buttons {
+                    let label_len = button.label.chars().count() as f32;
+                    let width = (label_len * 8.0 + 18.0).max(34.0);
+                    if used_plugin_width + width + 5.0 > max_plugin_width {
+                        break;
+                    }
+                    used_plugin_width += width + 5.0;
+
+                    nuon::translate().x(-width - 5.0).add_to_current(ui);
+
+                    let click_event = nuon::click_area((
+                        "neothesia-plugin-topbar",
+                        button.plugin_id.as_str(),
+                        button.button_id.as_str(),
+                    ))
+                    .size(width, 30.0)
+                    .build(ui);
+
+                    let color = if click_event.is_pressed() {
+                        [67, 65, 72]
+                    } else if click_event.is_hovered() {
+                        [57, 55, 62]
+                    } else {
+                        [0, 0, 0]
+                    };
+                    let alpha = if click_event.is_pressed() || click_event.is_hovered() {
+                        255
+                    } else {
+                        0
+                    };
+
+                    nuon::quad()
+                        .size(width, 30.0)
+                        .color([color[0], color[1], color[2], alpha])
+                        .border_radius([5.0; 4])
+                        .build(ui);
+                    nuon::label()
+                        .text(button.label.clone())
+                        .size(width, 30.0)
+                        .build(ui);
+
+                    if click_event.is_clicked() {
+                        ctx.plugin_manager.dispatch_event_to(
+                            &button.plugin_id,
+                            &neothesia_plugin_host::api::PluginEvent::TopBarButtonClicked {
+                                button_id: button.button_id.clone(),
+                            },
+                        );
+                    }
+                }
             });
     }
 

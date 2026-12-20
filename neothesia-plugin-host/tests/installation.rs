@@ -129,6 +129,20 @@ fn scans_plugins_and_persists_activation_state() {
 }
 
 #[test]
+fn rejects_unknown_api_v2_permissions() {
+    let root = TestDir::new();
+    let package = root.path().join("test-plugin.zip");
+    let plugins_dir = root.path().join("plugins");
+    let mut manifest = test_manifest();
+    manifest["api_version"] = serde_json::json!(2);
+    manifest["permissions"] = serde_json::json!(["filesystem.read"]);
+    write_package(&package, &manifest, b"not real wasm");
+
+    let err = install_package(&package, &plugins_dir).unwrap_err();
+    assert!(format!("{err:#}").contains("unknown plugin permission"));
+}
+
+#[test]
 fn uninstalls_installed_plugin() {
     let root = TestDir::new();
     let package = root.path().join("test-plugin.zip");

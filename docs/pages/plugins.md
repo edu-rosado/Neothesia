@@ -2,16 +2,20 @@
 
 Neothesia can load sandboxed WebAssembly plugins. Plugin support is currently experimental and is available in the plugin-enabled fork.
 
-## Plugin API v1 status
+## Plugin API v2 status
 
-API version 1 intentionally exposes only a small foundation:
+API version 2 exposes the first real host capabilities:
 
-- plugin installation, activation, deactivation, and removal;
-- plugin lifecycle callbacks;
-- a notification when a song is loaded;
-- plugin log and status messages.
+- song track/note snapshots with deterministic `(track_id, note_id)` note identities;
+- playback state and visible waterfall note geometry;
+- simple rectangle/text overlays over the waterfall;
+- pointer presses in the waterfall, including host-computed note hit tests;
+- simple plugin-contributed buttons in the playing scene top bar;
+- plugin-owned per-song JSON storage.
 
-It does **not** yet expose note rendering, waterfall overlays, pointer input, custom plugin UI, per-song storage, or song editing. Those capabilities need explicit host APIs and are planned for later API versions.
+This is enough to begin implementing features such as finger-number annotations as plugins. It is not yet a complete plugin UI framework, and plugins cannot mutate notes or the MIDI file.
+
+Plugins built for API v1 can still be loaded, but they cannot request the new capabilities.
 
 ## Installing a plugin
 
@@ -25,7 +29,7 @@ Use the refresh button if you copied a plugin directory manually while Neothesia
 
 ## Uninstalling a plugin
 
-Open **Plugins**, select the trash button on the plugin row, and confirm the uninstall prompt. Uninstalling removes that plugin's installed files from the device. It does not currently delete any data the plugin may have stored elsewhere; API v1 plugins do not yet have a host storage capability.
+Open **Plugins**, select the trash button on the plugin row, and confirm the uninstall prompt. Uninstalling removes that plugin's installed files from the device. It intentionally does not delete the plugin's per-song data, so user annotations are not silently destroyed when a plugin binary is removed.
 
 ## Where plugins are stored
 
@@ -48,22 +52,24 @@ plugins/
 
 The enabled/disabled state is stored separately in `plugins.json` in the parent Neothesia data directory.
 
+Plugin-owned per-song data is stored separately under `plugin-song-data` in the same parent data directory. It is not inside the plugin installation directory.
+
 Manual installation is possible by creating that directory layout and selecting refresh in the Plugins page, but using the install button is preferred because it validates the package.
 
 ## Security model
 
 Only install plugins from sources you trust.
 
-API v1 plugins run in a WebAssembly sandbox with restrictive defaults:
+Plugins run in a WebAssembly sandbox with restrictive defaults:
 
 - WASI is disabled;
 - filesystem access is not provided;
 - network access is not provided;
 - the host does not register Extism's HTTP or filesystem module-loading features;
-- plugin memory is capped at 256 WebAssembly pages (16 MiB);
+- plugin memory is capped at 1024 WebAssembly pages (64 MiB);
 - plugin calls have execution time and fuel limits.
 
-This is meaningful isolation, but it is not a reason to install unknown binaries carelessly. WebAssembly plugins are still executable code, and future plugin APIs will deliberately give plugins access to more song and UI information.
+This is meaningful isolation, but it is not a reason to install unknown binaries carelessly. WebAssembly plugins are still executable code, and API v2 deliberately gives capable plugins access to song, overlay, input, and per-song data according to their manifest permissions.
 
 ## Troubleshooting
 

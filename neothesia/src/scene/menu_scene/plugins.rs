@@ -252,10 +252,17 @@ impl MenuScene {
                             }
 
                             let mut subtitle = format!(
-                                "{} • v{}",
+                                "API {} • {} • v{}",
+                                plugin.api_version,
                                 plugin.status.label(),
                                 plugin.version
                             );
+                            if !plugin.permissions.is_empty() {
+                                subtitle.push_str(&format!(
+                                    " • permissions: {}",
+                                    plugin.permissions.join(", ")
+                                ));
+                            }
                             if let Some(description) = &plugin.description {
                                 subtitle.push_str(" • ");
                                 subtitle.push_str(description);

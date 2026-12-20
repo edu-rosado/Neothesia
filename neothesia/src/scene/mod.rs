@@ -17,6 +17,14 @@ use winit::{
 };
 
 pub trait Scene {
+    fn is_playing_scene(&self) -> bool {
+        false
+    }
+
+    fn plugin_song_key(&self) -> Option<&str> {
+        None
+    }
+
     fn update(&mut self, ctx: &mut Context, delta: Duration);
     fn render<'pass>(&'pass mut self, rpass: &mut wgpu_jumpstart::RenderPass<'pass>);
     fn window_event(&mut self, _ctx: &mut Context, _event: &WindowEvent) {}

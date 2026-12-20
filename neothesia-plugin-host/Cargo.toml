@@ -9,5 +9,6 @@ log.workspace = true
 serde = { workspace = true, features = ["serde_derive"] }
 serde_json.workspace = true
 zip.workspace = true
+sha2.workspace = true
 extism.workspace = true
 neothesia-plugin-api.workspace = true

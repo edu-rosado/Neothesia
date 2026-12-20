@@ -4,7 +4,7 @@ use neothesia_core::render::{
 };
 use std::time::Duration;
 use winit::{
-    event::WindowEvent,
+    event::{ElementState, MouseButton, WindowEvent},
     keyboard::{Key, NamedKey},
 };
 
@@ -21,6 +21,7 @@ pub use keyboard::Keyboard;
 
 pub(crate) mod midi_player;
 use midi_player::MidiPlayer;
+use plugin_overlay::PluginOverlayRenderer;
 
 mod rewind_controller;
 use rewind_controller::RewindController;
@@ -29,6 +30,7 @@ mod toast_manager;
 use toast_manager::ToastManager;
 
 mod animation;
+mod plugin_overlay;
 mod top_bar;
 
 pub struct PlayingScene {
@@ -53,6 +55,8 @@ pub struct PlayingScene {
     deduced_chord_name: String,
 
     top_bar: TopBar,
+    plugin_overlay: PluginOverlayRenderer,
+    song_key: String,
 }
 
 impl PlayingScene {
@@ -95,6 +99,7 @@ impl PlayingScene {
             ctx.text_renderer_factory.new_renderer(),
         ));
 
+        let song_key = crate::plugin_integration::song_key(&song.file);
         let player = MidiPlayer::new(
             ctx.output_manager.connection().clone(),
             song,
@@ -132,6 +137,8 @@ impl PlayingScene {
             deduced_chord_name: String::new(),
 
             top_bar: TopBar::new(),
+            plugin_overlay: PluginOverlayRenderer::new(ctx),
+            song_key,
         }
     }
 
@@ -196,6 +203,106 @@ impl PlayingScene {
         self.player.time_without_lead_in() + ctx.config.animation_offset()
     }
 
+    fn dispatch_plugin_frame(&mut self, ctx: &mut Context, time: f32) {
+        if !ctx.plugin_manager.wants_playback_frames() {
+            return;
+        }
+
+        let scale_factor = ctx.window_state.scale_factor as f32;
+        let animation_speed = ctx.config.animation_speed();
+        let viewport_height = ctx.window_state.logical_size.height;
+        let visible_notes = crate::plugin_integration::visible_notes(
+            self.waterfall.notes().as_slice(),
+            self.keyboard.layout(),
+            viewport_height,
+            animation_speed,
+            scale_factor,
+            time,
+        );
+
+        let frame = neothesia_plugin_host::api::PlaybackFrame {
+            song_key: self.song_key.clone(),
+            time_ms: time as f64 * 1000.0,
+            player_time_ms: self.player.time().as_secs_f64() * 1000.0,
+            paused: self.player.is_paused(),
+            finished: self.player.is_finished(),
+            speed_multiplier: ctx.config.speed_multiplier(),
+            animation_speed,
+            animation_offset: ctx.config.animation_offset(),
+            viewport_width: ctx.window_state.logical_size.width,
+            viewport_height,
+            keyboard_top: self.keyboard.pos().y,
+            scale_factor,
+            notes: visible_notes,
+        };
+
+        ctx.plugin_manager
+            .dispatch_event(&neothesia_plugin_host::api::PluginEvent::PlaybackFrame { frame });
+    }
+
+    fn handle_plugin_pointer_input(&mut self, ctx: &mut Context, event: &WindowEvent) {
+        if !ctx.plugin_manager.wants_pointer_input() {
+            return;
+        }
+
+        let WindowEvent::MouseInput { state, button, .. } = event else {
+            return;
+        };
+
+        let phase = match state {
+            ElementState::Pressed => neothesia_plugin_host::api::PointerPhase::Pressed,
+            ElementState::Released => neothesia_plugin_host::api::PointerPhase::Released,
+        };
+        let button = match button {
+            MouseButton::Left => neothesia_plugin_host::api::PluginMouseButton::Left,
+            MouseButton::Right => neothesia_plugin_host::api::PluginMouseButton::Right,
+            MouseButton::Middle => neothesia_plugin_host::api::PluginMouseButton::Middle,
+            MouseButton::Back => neothesia_plugin_host::api::PluginMouseButton::Back,
+            MouseButton::Forward => neothesia_plugin_host::api::PluginMouseButton::Forward,
+            MouseButton::Other(_) => neothesia_plugin_host::api::PluginMouseButton::Other,
+        };
+
+        let x = ctx.window_state.cursor_logical_position.x;
+        let y = ctx.window_state.cursor_logical_position.y;
+        let keyboard_top = self.keyboard.pos().y;
+
+        // The first 75 logical pixels belong to the top bar/progress area, and the
+        // keyboard begins at keyboard_top. Plugin waterfall input is intentionally
+        // limited to the region between those two UI layers.
+        if y < 75.0 || y >= keyboard_top {
+            return;
+        }
+
+        // Compute the event time directly from the player rather than using the
+        // previous frame's cached value. Rewind events are processed earlier in
+        // this same input handler and can otherwise make hit-testing one frame stale.
+        let time = self.player.time_without_lead_in() + ctx.config.animation_offset();
+        let scale_factor = ctx.window_state.scale_factor as f32;
+        let animation_speed = ctx.config.animation_speed();
+        let viewport_height = ctx.window_state.logical_size.height;
+        let hit = crate::plugin_integration::hit_test_note(
+            self.waterfall.notes().as_slice(),
+            self.keyboard.layout(),
+            viewport_height,
+            animation_speed,
+            scale_factor,
+            time,
+            (x, y),
+        );
+
+        let pointer = neothesia_plugin_host::api::PointerInput {
+            song_key: self.song_key.clone(),
+            phase,
+            button,
+            x,
+            y,
+            time_ms: time as f64 * 1000.0,
+            note: hit,
+        };
+        ctx.plugin_manager
+            .dispatch_event(&neothesia_plugin_host::api::PluginEvent::PointerInput { pointer });
+    }
+
     #[profiling::function]
     fn resize(&mut self, ctx: &mut Context) {
         self.keyboard.resize(ctx);
@@ -212,6 +319,14 @@ impl PlayingScene {
 }
 
 impl Scene for PlayingScene {
+    fn is_playing_scene(&self) -> bool {
+        true
+    }
+
+    fn plugin_song_key(&self) -> Option<&str> {
+        Some(&self.song_key)
+    }
+
     #[profiling::function]
     fn update(&mut self, ctx: &mut Context, delta: Duration) {
         self.quad_renderer_bg.clear();
@@ -245,6 +360,11 @@ impl Scene for PlayingScene {
         self.update_glow(delta);
 
         TopBar::update(self, ctx);
+
+        self.dispatch_plugin_frame(ctx, time);
+        let overlay_commands = ctx.plugin_manager.overlay_commands();
+        self.plugin_overlay
+            .update(ctx, &overlay_commands, self.keyboard.pos().y);
 
         if ctx.config.chord_identifier() {
             nuon::label()
@@ -291,6 +411,7 @@ impl Scene for PlayingScene {
         if let Some(note_labels) = self.note_labels.as_mut() {
             note_labels.render(rpass);
         }
+        self.plugin_overlay.render(rpass);
         self.quad_renderer_fg.render(rpass);
         if let Some(glow) = &self.glow {
             glow.render(rpass);
@@ -319,6 +440,7 @@ impl Scene for PlayingScene {
         }
 
         handle_settings_input(ctx, &mut self.toast_manager, &mut self.waterfall, event);
+        self.handle_plugin_pointer_input(ctx, event);
         super::handle_pc_keyboard_to_midi_event(ctx, event);
         super::handle_mouse_to_midi_event(
             &mut self.keyboard,

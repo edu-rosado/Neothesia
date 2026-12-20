@@ -9,3 +9,4 @@ crate-type = ["cdylib"]
 [dependencies]
 extism-pdk.workspace = true
 neothesia-plugin-api.workspace = true
+serde_json.workspace = true

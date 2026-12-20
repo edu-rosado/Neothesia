@@ -2179,6 +2179,7 @@ version = "0.1.0"
 dependencies = [
  "midi-io",
  "midly",
+ "sha2",
 ]
 
 [[package]]
@@ -2434,6 +2435,7 @@ version = "0.1.0"
 dependencies = [
  "extism-pdk",
  "neothesia-plugin-api",
+ "serde_json",
 ]
 
 [[package]]
@@ -2461,6 +2463,7 @@ dependencies = [
  "neothesia-plugin-api",
  "serde",
  "serde_json",
+ "sha2",
  "zip",
 ]
 

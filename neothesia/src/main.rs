@@ -5,6 +5,7 @@ mod icons;
 mod input_manager;
 mod locals;
 mod output_manager;
+mod plugin_integration;
 mod scene;
 mod song;
 mod utils;
@@ -139,6 +140,17 @@ impl Neothesia {
         }
     }
 
+    fn dispatch_plugin_song_unloaded_if_playing(&mut self) {
+        if !self.game_scene.is_playing_scene() {
+            return;
+        }
+        if let Some(song_key) = self.game_scene.plugin_song_key().map(str::to_owned) {
+            self.context.plugin_manager.dispatch_event(
+                &neothesia_plugin_host::api::PluginEvent::SongUnloaded { song_key },
+            );
+        }
+    }
+
     fn user_event(
         &mut self,
         event_loop: &winit::event_loop::ActiveEventLoop,
@@ -146,19 +158,8 @@ impl Neothesia {
     ) {
         match event {
             NeothesiaEvent::Play(song) => {
-                let song_summary = neothesia_plugin_host::api::SongSummary {
-                    name: song.file.name.clone(),
-                    track_count: song.file.tracks.len(),
-                    note_count: song.file.tracks.iter().map(|track| track.notes.len()).sum(),
-                    duration_ms: song
-                        .file
-                        .tracks
-                        .iter()
-                        .flat_map(|track| track.notes.iter())
-                        .map(|note| note.end.as_millis() as u64)
-                        .max()
-                        .unwrap_or_default(),
-                };
+                self.dispatch_plugin_song_unloaded_if_playing();
+                let song_summary = crate::plugin_integration::song_summary(&song);
                 self.context.plugin_manager.dispatch_event(
                     &neothesia_plugin_host::api::PluginEvent::SongLoaded { song: song_summary },
                 );
@@ -166,10 +167,12 @@ impl Neothesia {
                 self.game_scene = Box::new(to);
             }
             NeothesiaEvent::FreePlay(song) => {
+                self.dispatch_plugin_song_unloaded_if_playing();
                 let to = scene::freeplay::FreeplayScene::new(&mut self.context, song);
                 self.game_scene = Box::new(to);
             }
             NeothesiaEvent::MainMenu(song) => {
+                self.dispatch_plugin_song_unloaded_if_playing();
                 let to = menu_scene::MenuScene::new(&mut self.context, song);
                 self.game_scene = Box::new(to);
             }

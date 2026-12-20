@@ -78,6 +78,7 @@ cosmic-text = "0.19"
 sys-locale = "0.3.2"
 png = "0.18"
 midly = "0.5"
+sha2 = "0.10"
 
 # neothesia-cli deps
 ffmpeg = { package = "ffmpeg-sys-next", version = "9", default-features = false }

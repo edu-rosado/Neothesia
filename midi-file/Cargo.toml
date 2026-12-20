@@ -6,6 +6,7 @@ edition.workspace = true
 
 [dependencies]
 midly.workspace = true
+sha2.workspace = true
 
 [dev-dependencies]
 midi-io.workspace = true
