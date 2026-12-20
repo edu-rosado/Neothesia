@@ -84,12 +84,17 @@ fn main() {
     );
 
     type_text(&mut manager, "hello");
+    dispatch_frame(&mut manager);
     assert!(
         manager.ui_overlay_commands().iter().any(|command| matches!(
             command,
-            neothesia_plugin_host::api::OverlayCommand::Text { caret: Some(_), .. }
+            neothesia_plugin_host::api::OverlayCommand::Text {
+                text,
+                caret: Some(caret),
+                ..
+            } if text == "hello" && caret.byte_index == 5
         )),
-        "editor text should carry a host-rendered caret"
+        "editor text should carry a host-rendered caret at the end of hello"
     );
     key(&mut manager, "space", Some(" "), PointerPhase::Pressed);
     key(&mut manager, "space", Some(" "), PointerPhase::Released);
