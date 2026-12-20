@@ -1325,6 +1325,31 @@ mod tests {
     }
 
     #[test]
+    fn api_v3_overlay_text_and_pointer_json_remain_deserializable() {
+        let command: OverlayCommand = serde_json::from_str(
+            r#"{
+                "kind":"text",
+                "x":0.0,"y":0.0,"width":10.0,"height":10.0,
+                "text":"hello","font_size":12.0,"color":[255,255,255,255]
+            }"#,
+        )
+        .unwrap();
+        assert!(matches!(command, OverlayCommand::Text { wrap: false, .. }));
+
+        let pointer: neothesia_plugin_api::PointerInput = serde_json::from_str(
+            r#"{
+                "song_key":"sha256:test",
+                "phase":"pressed",
+                "button":"left",
+                "x":0.0,"y":0.0,"time_ms":0.0,
+                "note":null
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(pointer.waterfall_time_ns, 0);
+    }
+
+    #[test]
     fn overlay_actions_require_permission_and_valid_geometry() {
         let command = OverlayCommand::Text {
             x: 0.0,
@@ -1336,6 +1361,7 @@ mod tests {
             color: [255; 4],
             horizontal_align: OverlayAlign::Center,
             vertical_align: OverlayAlign::Center,
+            wrap: false,
         };
 
         assert!(

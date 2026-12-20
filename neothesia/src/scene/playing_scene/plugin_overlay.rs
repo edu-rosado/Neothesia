@@ -24,6 +24,8 @@ pub struct PluginOverlayRenderer {
 struct TextBufferKey {
     text: String,
     font_size_bits: u32,
+    width_bits: u32,
+    wrap: bool,
     color: [u8; 4],
 }
 
@@ -90,6 +92,7 @@ impl PluginOverlayRenderer {
                 color,
                 horizontal_align,
                 vertical_align,
+                wrap,
             } = command
             {
                 // Finger-number-style plugins typically repeat a very small set of strings
@@ -102,6 +105,8 @@ impl PluginOverlayRenderer {
                 let key = TextBufferKey {
                     text: text.clone(),
                     font_size_bits: font_size.to_bits(),
+                    width_bits: if *wrap { width.to_bits() } else { 0 },
+                    wrap: *wrap,
                     color: *color,
                 };
                 let buffer = self
@@ -111,7 +116,12 @@ impl PluginOverlayRenderer {
                         let attrs = glyphon::Attrs::new()
                             .family(glyphon::Family::SansSerif)
                             .color(glyphon::Color::rgba(color[0], color[1], color[2], color[3]));
-                        TextRenderer::gen_buffer_with_attr(*font_size, text, attrs)
+                        TextRenderer::gen_buffer_with_attr_and_width(
+                            *font_size,
+                            text,
+                            attrs,
+                            wrap.then_some(*width),
+                        )
                     })
                     .clone();
                 self.text.queue_buffer_auto_layout(

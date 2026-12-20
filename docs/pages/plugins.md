@@ -2,9 +2,9 @@
 
 Neothesia can load sandboxed WebAssembly plugins. Plugin support is currently experimental and is available in the plugin-enabled fork.
 
-## Plugin API v3 status
+## Plugin API v4 status
 
-API version 3 exposes non-destructive host capabilities suitable for waterfall annotation plugins:
+API version 4 exposes non-destructive host capabilities suitable for waterfall annotation plugins:
 
 - song track/note snapshots with deterministic `(track_id, note_id)` note identities;
 - playback state and visible waterfall note geometry;
@@ -74,7 +74,7 @@ Plugins run in a WebAssembly sandbox with restrictive defaults:
 - plugin calls have execution time and fuel limits;
 - file import/export is user-mediated and does not expose arbitrary filesystem paths to the plugin.
 
-This is meaningful isolation, but it is not a reason to install unknown binaries carelessly. WebAssembly plugins are still executable code, and API v3 deliberately gives capable plugins access to song, overlay, input, file-content, pause, and per-song data capabilities according to their manifest permissions.
+This is meaningful isolation, but it is not a reason to install unknown binaries carelessly. WebAssembly plugins are still executable code, and API v4 deliberately gives capable plugins access to song, overlay, input, file-content, pause, and per-song data capabilities according to their manifest permissions.
 
 Before installing a plugin, check its permission list in the package manifest or documentation. For example, a waterfall visualization plugin normally should not need file import/export or keyboard input.
 

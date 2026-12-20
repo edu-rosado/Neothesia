@@ -339,6 +339,7 @@ fn pointer_click(manager: &mut PluginManager, x: f32, y: f32, note: Option<NoteH
             x,
             y,
             time_ms: 1000.0,
+            waterfall_time_ns: 0,
             note,
         },
     })

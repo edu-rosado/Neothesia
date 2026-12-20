@@ -1,6 +1,6 @@
 # Plugin Development
 
-This document describes plugin API v3 and the intended GitHub workflow for developing plugins.
+This document describes plugin API v4 and the intended GitHub workflow for developing plugins.
 
 ## Architecture overview
 
@@ -13,11 +13,11 @@ The workspace contains two relevant host-side crates:
 
 The reference plugin is in `plugins/example-neothesia-plugin`. A complete real-world consumer is the separate finger-numbers plugin; the host crate also contains `examples/verify_finger_plugin.rs`, an end-to-end host-level verification harness for it.
 
-API v3 is still experimental, but it is sufficient for non-destructive waterfall annotation plugins. It is not a song-editing API.
+API v4 is still experimental, but it is sufficient for non-destructive waterfall annotation plugins. It is not a song-editing API.
 
-## What API v3 can and cannot do
+## What API v4 can and cannot do
 
-API v3 plugins can:
+API v4 plugins can:
 
 - receive a full snapshot of tracks and notes when a song is selected or loaded;
 - use deterministic `(track_id, note_id)` note identities and exact nanosecond timing fields;
@@ -35,7 +35,7 @@ API v3 plugins can:
 - ask the host to pause playback;
 - ask the host for user-mediated UTF-8 text file import/export dialogs.
 
-API v3 plugins cannot:
+API v4 plugins cannot:
 
 - construct arbitrary native/Nuon widgets;
 - mutate notes, tracks, playback position, or the MIDI file;
@@ -52,7 +52,7 @@ The lack of song mutation is intentional. A future mutation API must be transact
 
 A plugin package is a zip archive. The install dialog accepts `.zip` and `.neothesia-plugin` files.
 
-API v3 uses two files in the archive root:
+API v4 uses two files in the archive root:
 
 ```text
 plugin.json
@@ -72,9 +72,9 @@ Example:
   "id": "neothesia.example-plugin",
   "name": "Example Plugin",
   "version": "0.1.0",
-  "description": "Reference plugin for API v3.",
+  "description": "Reference plugin for API v4.",
   "authors": ["Neothesia contributors"],
-  "api_version": 3,
+  "api_version": 4,
   "wasm": "neothesia_example_plugin.wasm",
   "permissions": [
     "song.read",
@@ -103,7 +103,7 @@ Field rules:
 | `version` | Human-readable plugin version |
 | `description` | Optional display text |
 | `authors` | Optional array of names or contact strings |
-| `api_version` | `1`, `2`, or `3`; older plugins remain loadable subject to their original capability model |
+| `api_version` | `1`, `2`, `3`, or `4`; older plugins remain loadable subject to their original capability model |
 | `wasm` | A plain `.wasm` file name in the package root; directories are not allowed |
 | `permissions` | Zero or more known permission strings, without duplicates. API v1 must not declare permissions. Permissions may not come from a newer API than the manifest declares. |
 
@@ -221,7 +221,7 @@ Notes are identified by `(track_id, note_id)`. `note_id` is deterministic for th
 
 ### `song_unloaded`
 
-Sent to API v2/v3 plugins when the user leaves the playing scene and the current song waterfall is destroyed. It contains the unloaded `song_key`. Plugins should close song-specific interaction state. The host automatically clears waterfall overlays, note-label overrides, and transient top-bar expansion on song load/unload because they are song-specific. Plugins may save final song data while handling this event; after the event finishes there is no current playback song for `save_song_data`. API v1 plugins never receive this event because their event schema does not contain it.
+Sent to API v2 and newer plugins when the user leaves the playing scene and the current song waterfall is destroyed. It contains the unloaded `song_key`. Plugins should close song-specific interaction state. The host automatically clears waterfall overlays, note-label overrides, and transient top-bar expansion on song load/unload because they are song-specific. Plugins may save final song data while handling this event; after the event finishes there is no current playback song for `save_song_data`. API v1 plugins never receive this event because their event schema does not contain it.
 
 ### `playback_frame`
 
@@ -250,9 +250,10 @@ The event contains:
 - pressed/released phase;
 - mouse button;
 - current waterfall time;
+- `waterfall_time_ns`, the signed musical timestamp represented by the pointer's vertical waterfall position (API v4);
 - the topmost hit note and its geometry, if the pointer is over a rendered note.
 
-The current host implementation intentionally excludes the top-bar area (the first 75 logical pixels) and the keyboard area. Pointer motion events are not delivered in v3.
+The current host implementation intentionally excludes the top-bar area (the first 75 logical pixels) and the keyboard area. Pointer motion events are not delivered in v4.
 
 A plugin can consume the event by returning `consume_input: true`. Plugins implementing overlay buttons/popups should give those hitboxes priority over a note hit underneath.
 
@@ -304,11 +305,11 @@ Sent only to the plugin that registered the clicked badge. It contains `song_key
 Requires `waterfall.overlay`. Atomically replaces the plugin's waterfall overlay. Supported commands:
 
 - `rect`: rounded rectangle in logical viewport coordinates;
-- `text`: text laid out inside a logical rectangle with horizontal/vertical alignment.
+- `text`: text laid out inside a logical rectangle with horizontal/vertical alignment. API v4 adds an optional `wrap` flag; when true, the host word-wraps text to the rectangle width.
 
-Colors are RGBA byte arrays. Rectangles are rendered before text; ordering is preserved within each kind. There is no z-index API in v3, so plugins should avoid relying on overlapping independent text layers.
+Colors are RGBA byte arrays. Rectangles are rendered before text; ordering is preserved within each kind. There is no z-index API in v4, so plugins should avoid relying on overlapping independent text layers.
 
-Limits are intentionally small: at most 512 overlay commands per update and 256 characters per text command. Coordinates and sizes must be finite.
+Limits are intentionally small: at most 512 overlay commands per update and 1,536 characters per text command. Coordinates and sizes must be finite.
 
 ### `set_note_label_overrides`
 
@@ -332,7 +333,7 @@ The data belongs to the plugin and song identity. Plugins cannot choose arbitrar
 
 Requires `ui.top_bar`. Registers a small button in the playing-scene top bar. Button IDs are plugin-local and must use lowercase ASCII letters, digits, hyphens, or underscores.
 
-A button normally has a text label. It may instead specify one of the host-supported `PluginIcon` values; when the label is empty and an icon is present, the host renders a compact icon-only button. Currently the only supported icon is `fingerprint`. Every button must have either a non-empty label or an icon.
+A button normally has a text label. It may instead specify one of the host-supported `PluginIcon` values; when the label is empty and an icon is present, the host renders a compact icon-only button. Currently supported icons are `fingerprint` and `chat_square_text`. Every button must have either a non-empty label or an icon.
 
 Current limits:
 
@@ -459,7 +460,7 @@ cargo run -p neothesia-plugin-host --example run_plugin_package -- \
   target/neothesia-example-plugin.zip
 ```
 
-A successful run prints that the plugin is active. For the API v3 reference plugin it also reports top-bar registration, track badge state, host request generation, overlay commands produced by synthetic frame events, and song data saved by a synthetic note click.
+A successful run prints that the plugin is active. For the API v4 reference plugin it also reports top-bar registration, track badge state, host request generation, overlay commands produced by synthetic frame events, and song data saved by a synthetic note click.
 
 ## Creating a new Rust plugin
 
@@ -559,7 +560,7 @@ Keep a compatibility table in the plugin README:
 
 | Plugin version | Plugin API | Compatible host |
 | -------------- | ---------- | --------------- |
-| `0.1.x` | `3` | plugin-enabled fork with API v3 support |
+| `0.1.x` | `4` | plugin-enabled fork with API v4 support |
 
 ### Pull requests
 

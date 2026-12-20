@@ -123,6 +123,7 @@ pub fn neothesia_plugin_event(input: String) -> FnResult<String> {
                     color: [255, 255, 255, 230],
                     horizontal_align: OverlayAlign::Start,
                     vertical_align: OverlayAlign::Center,
+                    wrap: false,
                 },
             ];
 

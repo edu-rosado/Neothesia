@@ -360,12 +360,24 @@ impl TextRenderer {
         text: &str,
         attrs: cosmic_text::Attrs,
     ) -> cosmic_text::Buffer {
+        Self::gen_buffer_with_attr_and_width(size, text, attrs, None)
+    }
+
+    pub fn gen_buffer_with_attr_and_width(
+        size: f32,
+        text: &str,
+        attrs: cosmic_text::Attrs,
+        width: Option<f32>,
+    ) -> cosmic_text::Buffer {
         let font_system = crate::font_system::font_system();
         let font_system = &mut font_system.borrow_mut();
 
         let mut buffer =
             cosmic_text::Buffer::new(font_system, cosmic_text::Metrics::new(size, size));
-        buffer.set_size(Some(f32::MAX), Some(f32::MAX));
+        buffer.set_size(Some(width.unwrap_or(f32::MAX).max(1.0)), Some(f32::MAX));
+        if width.is_some() {
+            buffer.set_wrap(cosmic_text::Wrap::Word);
+        }
         buffer.set_text(text, &attrs, cosmic_text::Shaping::Basic, None);
         buffer.shape_until_scroll(font_system, false);
         buffer
@@ -455,5 +467,18 @@ impl TextRendererFactory {
 
     pub fn end_frame(&mut self) {
         self.shared.borrow_mut().atlas.trim();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn width_constrained_buffer_word_wraps() {
+        let text = "word ".repeat(40);
+        let attrs = cosmic_text::Attrs::new().family(cosmic_text::Family::SansSerif);
+        let wrapped = TextRenderer::gen_buffer_with_attr_and_width(14.0, &text, attrs, Some(80.0));
+        assert!(wrapped.layout_runs().count() > 1);
     }
 }

@@ -121,6 +121,21 @@ pub fn note_geometry(
     })
 }
 
+pub fn waterfall_time_at_y(
+    viewport_height: f32,
+    animation_speed: f32,
+    scale_factor: f32,
+    time: f32,
+    y: f32,
+) -> f64 {
+    let speed = animation_speed / scale_factor;
+    if speed.abs() <= f32::EPSILON {
+        return time as f64;
+    }
+    let keyboard_y = viewport_height - viewport_height / 5.0;
+    time as f64 + ((keyboard_y - y) / speed) as f64
+}
+
 pub fn visible_notes(
     notes: &[MidiNote],
     layout: &piano_layout::KeyboardLayout,
@@ -242,6 +257,14 @@ mod tests {
         // At note start, the leading/bottom edge reaches the keyboard exactly.
         let geometry = note_geometry(&note, &layout, 1000.0, 400.0, 1.0, 2.0).unwrap();
         assert!((geometry.leading_y - 800.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn inverse_waterfall_time_matches_vertical_timeline_math() {
+        assert!((waterfall_time_at_y(1000.0, 400.0, 1.0, 2.0, 400.0) - 3.0).abs() < 0.001);
+        assert!((waterfall_time_at_y(1000.0, 400.0, 1.0, 2.0, 800.0) - 2.0).abs() < 0.001);
+        assert!((waterfall_time_at_y(1000.0, -400.0, 1.0, 2.0, 400.0) - 1.0).abs() < 0.001);
+        assert!((waterfall_time_at_y(500.0, 400.0, 2.0, 2.0, 200.0) - 3.0).abs() < 0.001);
     }
 
     #[test]

@@ -201,6 +201,7 @@ fn main() {
             x: 110.0,
             y: 250.0,
             time_ms: 1000.0,
+            waterfall_time_ns: 0,
             note: Some(NoteHit {
                 note_id: 0,
                 track_id: 0,

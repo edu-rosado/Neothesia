@@ -56,6 +56,10 @@ pub fn fingerprint_icon() -> &'static str {
     "\u{F671}"
 }
 
+pub fn chat_square_text_icon() -> &'static str {
+    "\u{F264}"
+}
+
 pub fn trash_icon() -> &'static str {
     "\u{F5DD}"
 }

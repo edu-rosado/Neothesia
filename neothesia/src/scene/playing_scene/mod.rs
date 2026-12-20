@@ -314,6 +314,16 @@ impl PlayingScene {
             time,
             (x, y),
         );
+        let waterfall_time = crate::plugin_integration::waterfall_time_at_y(
+            viewport_height,
+            animation_speed,
+            scale_factor,
+            time,
+            y,
+        );
+        let waterfall_time_ns = (waterfall_time * 1_000_000_000.0)
+            .round()
+            .clamp(i64::MIN as f64, i64::MAX as f64) as i64;
 
         let pointer = neothesia_plugin_host::api::PointerInput {
             song_key: self.song_key.clone(),
@@ -322,6 +332,7 @@ impl PlayingScene {
             x,
             y,
             time_ms: time as f64 * 1000.0,
+            waterfall_time_ns,
             note: hit,
         };
         ctx.plugin_manager

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 pub const PLUGIN_MANIFEST_FORMAT: &str = "neothesia-plugin";
 pub const PLUGIN_MANIFEST_VERSION: u32 = 1;
 pub const MIN_PLUGIN_API_VERSION: u32 = 1;
-pub const PLUGIN_API_VERSION: u32 = 3;
+pub const PLUGIN_API_VERSION: u32 = 4;
 
 pub const PLUGIN_INIT_EXPORT: &str = "neothesia_plugin_init";
 pub const PLUGIN_SHUTDOWN_EXPORT: &str = "neothesia_plugin_shutdown";
@@ -13,7 +13,7 @@ pub const MAX_WASM_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 pub const MAX_PLUGIN_SONG_DATA_BYTES: usize = 1024 * 1024;
 pub const MAX_OVERLAY_COMMANDS: usize = 512;
-pub const MAX_OVERLAY_TEXT_CHARS: usize = 256;
+pub const MAX_OVERLAY_TEXT_CHARS: usize = 1536;
 pub const MAX_NOTE_LABEL_OVERRIDES: usize = 512;
 pub const MAX_TOP_BAR_BUTTONS_PER_PLUGIN: usize = 4;
 pub const MAX_TOP_BAR_BUTTON_LABEL_CHARS: usize = 16;
@@ -365,6 +365,8 @@ pub struct PointerInput {
     pub x: f32,
     pub y: f32,
     pub time_ms: f64,
+    #[serde(default)]
+    pub waterfall_time_ns: i64,
     /// Topmost rendered waterfall note under the pointer, if any.
     pub note: Option<NoteHit>,
 }
@@ -488,6 +490,8 @@ pub enum OverlayCommand {
         horizontal_align: OverlayAlign,
         #[serde(default)]
         vertical_align: OverlayAlign,
+        #[serde(default)]
+        wrap: bool,
     },
 }
 
@@ -505,6 +509,7 @@ pub struct NoteLabelOverride {
 #[serde(rename_all = "snake_case")]
 pub enum PluginIcon {
     Fingerprint,
+    ChatSquareText,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -603,7 +608,7 @@ mod tests {
     }
 
     #[test]
-    fn accepts_v1_without_permissions_and_v2_or_v3_with_known_permissions() {
+    fn accepts_v1_without_permissions_and_v2_or_newer_with_known_permissions() {
         assert!(manifest(1, &[]).validate().is_ok());
         assert!(manifest(2, &[]).validate().is_ok());
         assert!(
@@ -635,6 +640,7 @@ mod tests {
             .validate()
             .is_ok()
         );
+        assert!(manifest(4, &permissions::ALL).validate().is_ok());
     }
 
     #[test]
@@ -651,7 +657,7 @@ mod tests {
                 .validate()
                 .is_err()
         );
-        assert!(manifest(4, &[]).validate().is_err());
+        assert!(manifest(PLUGIN_API_VERSION + 1, &[]).validate().is_err());
     }
 
     #[test]

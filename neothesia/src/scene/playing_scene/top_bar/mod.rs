@@ -450,5 +450,6 @@ impl TopBar {
 fn plugin_icon_glyph(icon: neothesia_plugin_host::api::PluginIcon) -> &'static str {
     match icon {
         neothesia_plugin_host::api::PluginIcon::Fingerprint => icons::fingerprint_icon(),
+        neothesia_plugin_host::api::PluginIcon::ChatSquareText => icons::chat_square_text_icon(),
     }
 }
