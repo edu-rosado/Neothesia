@@ -11,7 +11,7 @@ The workspace contains two relevant host-side crates:
 - `neothesia-plugin-api`: shared serializable types, manifest constants, permission names, limits, API version constants, and export names;
 - `neothesia-plugin-host`: package installation, plugin discovery, activation persistence, capability enforcement, sandbox configuration, runtime lifecycle, host-mediated file requests, and per-song storage.
 
-The reference plugin is in `plugins/example-neothesia-plugin`. A complete real-world consumer is the separate finger-numbers plugin; the host crate also contains `examples/verify_finger_plugin.rs`, an end-to-end host-level verification harness for it.
+The reference plugin is in `plugins/example-neothesia-plugin`. Complete real-world consumers are the separate finger-numbers and explanation-dots plugins; the host crate also contains end-to-end host-level verification harnesses for both.
 
 API v4 is still experimental, but it is sufficient for non-destructive waterfall annotation plugins. It is not a song-editing API.
 
