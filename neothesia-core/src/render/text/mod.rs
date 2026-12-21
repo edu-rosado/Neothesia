@@ -116,13 +116,26 @@ impl TextRenderer {
         vertical: TextAlign,
         buffer: glyphon::Buffer,
     ) -> (f32, f32) {
+        self.queue_buffer_auto_layout_with_offset(rect, horizontal, vertical, buffer, 0.0)
+    }
+
+    /// Like [`Self::queue_buffer_auto_layout`], but shifts the shaped content upward
+    /// by `content_offset_y` while keeping the clipping bounds fixed to `rect`.
+    pub fn queue_buffer_auto_layout_with_offset(
+        &mut self,
+        rect: Rect,
+        horizontal: TextAlign,
+        vertical: TextAlign,
+        buffer: glyphon::Buffer,
+        content_offset_y: f32,
+    ) -> (f32, f32) {
         let (text_w, text_h) = Self::measure(&buffer);
 
         let origin = rect.origin;
         let size = rect.size;
 
         let x = horizontal.calc_x(origin.x, size.width, text_w);
-        let y = vertical.calc_y(origin.y, size.height, text_h);
+        let y = vertical.calc_y(origin.y, size.height, text_h) - content_offset_y;
 
         self.queue_buffer_with_bounds(
             x,

@@ -72,9 +72,9 @@ Example:
   "id": "neothesia.example-plugin",
   "name": "Example Plugin",
   "version": "0.1.0",
-  "description": "Reference plugin for API v5.",
+  "description": "Reference plugin for API v6.",
   "authors": ["Neothesia contributors"],
-  "api_version": 5,
+  "api_version": 6,
   "wasm": "neothesia_example_plugin.wasm",
   "permissions": [
     "song.read",
@@ -103,7 +103,7 @@ Field rules:
 | `version` | Human-readable plugin version |
 | `description` | Optional display text |
 | `authors` | Optional array of names or contact strings |
-| `api_version` | `1` through `5`; older plugins remain loadable subject to their original capability model |
+| `api_version` | `1` through `6`; older plugins remain loadable subject to their original capability model |
 | `wasm` | A plain `.wasm` file name in the package root; directories are not allowed |
 | `permissions` | Zero or more known permission strings, without duplicates. API v1 must not declare permissions. Permissions may not come from a newer API than the manifest declares. |
 
@@ -114,7 +114,7 @@ Field rules:
 | `song.read` | v2 | song selection/load events include full `tracks` and `notes` arrays |
 | `playback.read` | v2 | receives `playback_frame` events without note geometry |
 | `waterfall.overlay` | v2 | receives visible note geometry; may use overlay and note-label override actions |
-| `waterfall.input` | v2 | receives `pointer_input` events for the waterfall area |
+| `waterfall.input` | v2 | receives pointer and scroll input events for the waterfall area |
 | `ui.top_bar` | v2 | may register top-bar buttons and control transient top-bar expansion |
 | `storage.song_data` | v2 | song events include plugin-owned stored data; may use `save_song_data` |
 | `playback.pause` | v3 | may request that playback pause |
@@ -184,7 +184,7 @@ All functions receive JSON as text and return JSON as text. The normal return ty
 }
 ```
 
-`consume_input` is meaningful only while handling `pointer_input` or `keyboard_input`. When true, Neothesia's built-in handlers do not process that same event. It is ignored for all other events. If a plugin returns invalid actions and is disabled, its consumption request is also ignored.
+`consume_input` is meaningful only while handling `pointer_input`, `keyboard_input`, or `scroll_input`. When true, Neothesia's built-in handlers do not process that same event. It is ignored for all other events. If a plugin returns invalid actions and is disabled, its consumption request is also ignored.
 
 For modal plugin popups, consume both the press and release phases of relevant keys. For example, if Escape closes a popup on release but the press was not consumed—or the release is allowed through after closing—the host may also process Escape as “leave the playing scene.”
 
@@ -253,9 +253,17 @@ The event contains:
 - `waterfall_time_ns`, the signed musical timestamp represented by the pointer's vertical waterfall position (API v4);
 - the topmost hit note and its geometry, if the pointer is over a rendered note.
 
-The current host implementation intentionally excludes the top-bar area (the first 75 logical pixels) and the keyboard area. Pointer motion events are not delivered in v4.
+The current host implementation intentionally excludes the top-bar area (the first 75 logical pixels) and the keyboard area. Pointer motion events are not delivered.
 
 A plugin can consume the event by returning `consume_input: true`. Plugins implementing overlay buttons/popups should give those hitboxes priority over a note hit underneath.
+
+### `scroll_input`
+
+API v6 and newer. Sent to plugins with `waterfall.input` for mouse-wheel and precision-touchpad scroll events while the cursor is in the waterfall interaction region.
+
+The event contains logical cursor coordinates, horizontal/vertical logical deltas, and the current waterfall time. Positive `delta_y` follows winit's convention and means scroll up. Line-based wheel input is normalized to 60 logical pixels per line; pixel-based input is converted from physical to logical pixels. Plugins implementing scrollable content normally subtract `delta_y` from their content offset and clamp the result.
+
+Scroll events can be consumed like pointer and keyboard events.
 
 ### `keyboard_input`
 
@@ -326,6 +334,8 @@ The compositing contract is:
 Consequently, a UI popup background can cover note labels emitted by another plugin, while text within each plane remains above that plane's background rectangles. This is deliberately not a general z-index system. Plugins should use the UI plane only while temporary UI is open and should not use it to make persistent annotations permanently obscure other plugins.
 
 API v5 also adds an optional `caret` object to `text` commands. It contains a UTF-8 `byte_index` and RGBA `color`. The host computes the shaped, word-wrapped caret position, including multiline text, and renders a thin blinking vertical caret. The byte index must be within the text and on a UTF-8 character boundary. Plugins should render only the source text itself; do not insert a caret glyph into the string.
+
+API v6 adds optional `scroll_y` to `text` commands. This vertical content offset is applied before clipping while the clipping rectangle remains fixed, making scrollable text possible. The host clamps the effective offset to the shaped content height for that rectangle. Plugins still own their logical scroll state and scrollbar UI; they should handle `scroll_input` and choose suitable maximum offsets. Because exact font metrics are host-dependent, a small amount of harmless internal overscroll is preferable to making the end unreachable.
 
 The same size and validation limits as `set_overlay` apply.
 
@@ -478,7 +488,7 @@ cargo run -p neothesia-plugin-host --example run_plugin_package -- \
   target/neothesia-example-plugin.zip
 ```
 
-A successful run prints that the plugin is active. For the API v5 reference plugin it also reports top-bar registration, track badge state, host request generation, overlay commands produced by synthetic frame events, and song data saved by a synthetic note click.
+A successful run prints that the plugin is active. For the API v6 reference plugin it also reports top-bar registration, track badge state, host request generation, overlay commands produced by synthetic frame events, and song data saved by a synthetic note click.
 
 ## Creating a new Rust plugin
 

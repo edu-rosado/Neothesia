@@ -339,6 +339,43 @@ impl PlayingScene {
             .dispatch_event(&neothesia_plugin_host::api::PluginEvent::PointerInput { pointer })
     }
 
+    fn handle_plugin_scroll_input(&mut self, ctx: &mut Context, event: &WindowEvent) -> bool {
+        if !ctx.plugin_manager.wants_pointer_input() {
+            return false;
+        }
+
+        let WindowEvent::MouseWheel { delta, .. } = event else {
+            return false;
+        };
+
+        let x = ctx.window_state.cursor_logical_position.x;
+        let y = ctx.window_state.cursor_logical_position.y;
+        let keyboard_top = self.keyboard.pos().y;
+        if y < 75.0 || y >= keyboard_top {
+            return false;
+        }
+
+        let scale_factor = ctx.window_state.scale_factor as f32;
+        let (delta_x, delta_y) = match delta {
+            winit::event::MouseScrollDelta::LineDelta(x, y) => (x * 60.0, y * 60.0),
+            winit::event::MouseScrollDelta::PixelDelta(position) => (
+                position.x as f32 / scale_factor,
+                position.y as f32 / scale_factor,
+            ),
+        };
+        let time = self.player.time_without_lead_in() + ctx.config.animation_offset();
+        let input = neothesia_plugin_host::api::ScrollInput {
+            song_key: self.song_key.clone(),
+            x,
+            y,
+            delta_x,
+            delta_y,
+            time_ms: time as f64 * 1000.0,
+        };
+        ctx.plugin_manager
+            .dispatch_event(&neothesia_plugin_host::api::PluginEvent::ScrollInput { input })
+    }
+
     fn handle_plugin_keyboard_input(&mut self, ctx: &mut Context, event: &WindowEvent) -> bool {
         if !ctx.plugin_manager.wants_keyboard_input() {
             return false;
@@ -520,6 +557,7 @@ impl Scene for PlayingScene {
     fn window_event(&mut self, ctx: &mut Context, event: &WindowEvent) {
         if self.handle_plugin_keyboard_input(ctx, event)
             || self.handle_plugin_pointer_input(ctx, event)
+            || self.handle_plugin_scroll_input(ctx, event)
         {
             return;
         }

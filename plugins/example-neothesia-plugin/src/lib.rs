@@ -124,6 +124,7 @@ pub fn neothesia_plugin_event(input: String) -> FnResult<String> {
                     horizontal_align: OverlayAlign::Start,
                     vertical_align: OverlayAlign::Center,
                     wrap: false,
+                    scroll_y: 0.0,
                     caret: None,
                 },
             ];

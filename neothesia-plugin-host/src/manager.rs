@@ -613,7 +613,9 @@ impl PluginManager {
                     && response.consume_input
                     && matches!(
                         prepared_event,
-                        PluginEvent::PointerInput { .. } | PluginEvent::KeyboardInput { .. }
+                        PluginEvent::PointerInput { .. }
+                            | PluginEvent::KeyboardInput { .. }
+                            | PluginEvent::ScrollInput { .. }
                     )
             }
             Err(err) => {
@@ -684,6 +686,9 @@ impl PluginManager {
             PluginEvent::KeyboardInput { .. } => entry
                 .has_permission(permissions::KEYBOARD_INPUT)
                 .then(|| event.clone()),
+            PluginEvent::ScrollInput { .. } => (entry.manifest.api_version >= 6
+                && entry.has_permission(permissions::WATERFALL_INPUT))
+            .then(|| event.clone()),
             PluginEvent::FileImportFinished { .. } => entry
                 .has_permission(permissions::FILE_IMPORT)
                 .then(|| event.clone()),
@@ -1274,6 +1279,7 @@ fn validate_overlay_command(command: &OverlayCommand) -> Result<(), String> {
             height,
             text,
             font_size,
+            scroll_y,
             caret,
             ..
         } => {
@@ -1281,6 +1287,7 @@ fn validate_overlay_command(command: &OverlayCommand) -> Result<(), String> {
             finite(*y, "y")?;
             size(*width, *height)?;
             finite(*font_size, "font size")?;
+            finite(*scroll_y, "scroll offset")?;
             if !(1.0..=200.0).contains(font_size) {
                 return Err("overlay font size must be between 1 and 200".into());
             }
@@ -1366,6 +1373,7 @@ mod tests {
             command,
             OverlayCommand::Text {
                 wrap: false,
+                scroll_y: 0.0,
                 caret: None,
                 ..
             }
@@ -1396,6 +1404,7 @@ mod tests {
             horizontal_align: OverlayAlign::Start,
             vertical_align: OverlayAlign::Start,
             wrap: true,
+            scroll_y: 0.0,
             caret: None,
         }
     }
@@ -1413,6 +1422,7 @@ mod tests {
             horizontal_align: OverlayAlign::Center,
             vertical_align: OverlayAlign::Center,
             wrap: false,
+            scroll_y: 0.0,
             caret: None,
         };
 
@@ -1464,6 +1474,7 @@ mod tests {
             horizontal_align: OverlayAlign::Start,
             vertical_align: OverlayAlign::Start,
             wrap: true,
+            scroll_y: 0.0,
             caret: Some(neothesia_plugin_api::OverlayCaret {
                 byte_index: 3,
                 color: [255; 4],

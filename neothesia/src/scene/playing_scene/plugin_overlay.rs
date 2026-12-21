@@ -120,6 +120,7 @@ impl OverlayPlaneRenderer {
                 horizontal_align,
                 vertical_align,
                 wrap,
+                scroll_y,
                 caret,
             } = command
             {
@@ -154,11 +155,14 @@ impl OverlayPlaneRenderer {
                     .clone();
 
                 let rect = Rect::new((*x, *y).into(), (*width, *height).into());
-                let (text_left, text_top) = self.text.queue_buffer_auto_layout(
+                let (_, text_height) = TextRenderer::measure(&buffer);
+                let scroll_offset = clamped_text_scroll(*scroll_y, text_height, rect.height());
+                let (text_left, text_top) = self.text.queue_buffer_auto_layout_with_offset(
                     rect,
                     text_align(*horizontal_align),
                     text_align(*vertical_align),
                     buffer.clone(),
+                    scroll_offset,
                 );
 
                 if let Some(caret) = caret {
@@ -240,6 +244,11 @@ struct TextBufferKey {
     width_bits: u32,
     wrap: bool,
     color: [u8; 4],
+}
+
+fn clamped_text_scroll(scroll_y: f32, content_height: f32, viewport_height: f32) -> f32 {
+    let max_scroll = (content_height - viewport_height).max(0.0);
+    scroll_y.clamp(0.0, max_scroll)
 }
 
 /// Convert a byte index in the original multiline string into cosmic-text's
@@ -345,5 +354,12 @@ mod tests {
             caret_position(&buffer, "ab\n", 3).is_some(),
             "cosmic text should retain the empty trailing logical line"
         );
+    }
+    #[test]
+    fn text_scroll_is_clamped_to_shaped_content_bounds() {
+        assert_eq!(clamped_text_scroll(50.0, 200.0, 100.0), 50.0);
+        assert_eq!(clamped_text_scroll(150.0, 200.0, 100.0), 100.0);
+        assert_eq!(clamped_text_scroll(-10.0, 200.0, 100.0), 0.0);
+        assert_eq!(clamped_text_scroll(30.0, 80.0, 100.0), 0.0);
     }
 }

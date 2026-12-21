@@ -4,11 +4,11 @@
   "id": "neothesia.example-plugin",
   "name": "Example Plugin",
   "version": "0.1.0",
-  "description": "Reference plugin that exercises the API v5 overlay, input, UI, storage, pause, keyboard, and file capabilities.",
+  "description": "Reference plugin that exercises the API v6 overlay, input, UI, storage, pause, keyboard, and file capabilities.",
   "authors": [
     "Neothesia contributors"
   ],
-  "api_version": 5,
+  "api_version": 6,
   "wasm": "neothesia_example_plugin.wasm",
   "permissions": [
     "song.read",

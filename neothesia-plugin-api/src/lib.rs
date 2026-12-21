@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 pub const PLUGIN_MANIFEST_FORMAT: &str = "neothesia-plugin";
 pub const PLUGIN_MANIFEST_VERSION: u32 = 1;
 pub const MIN_PLUGIN_API_VERSION: u32 = 1;
-pub const PLUGIN_API_VERSION: u32 = 5;
+pub const PLUGIN_API_VERSION: u32 = 6;
 
 pub const PLUGIN_INIT_EXPORT: &str = "neothesia_plugin_init";
 pub const PLUGIN_SHUTDOWN_EXPORT: &str = "neothesia_plugin_shutdown";
@@ -388,6 +388,21 @@ pub struct KeyboardInput {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScrollInput {
+    pub song_key: String,
+    /// Logical viewport coordinates of the cursor when the scroll event occurred.
+    pub x: f32,
+    pub y: f32,
+    /// Logical horizontal scroll delta. Positive values mean scroll right.
+    pub delta_x: f32,
+    /// Logical vertical scroll delta. Positive values mean scroll up, following winit's
+    /// wheel convention. Plugins implementing scrollable content normally subtract
+    /// this value from their content offset.
+    pub delta_y: f32,
+    pub time_ms: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum PluginImportResult {
     Loaded { content: String },
@@ -426,6 +441,11 @@ pub enum PluginEvent {
     },
     KeyboardInput {
         input: KeyboardInput,
+    },
+    /// Mouse-wheel or precision-touchpad scrolling in the waterfall area. API v6
+    /// and newer; plugins need only the existing waterfall.input permission.
+    ScrollInput {
+        input: ScrollInput,
     },
     FileImportFinished {
         request_id: String,
@@ -501,6 +521,12 @@ pub enum OverlayCommand {
         vertical_align: OverlayAlign,
         #[serde(default)]
         wrap: bool,
+        /// Vertical content offset in logical pixels, applied before clipping to this
+        /// command's rectangle. API v6 clamps the effective offset to the shaped
+        /// content height. This enables scrollable multiline text without changing
+        /// the clipping rectangle.
+        #[serde(default)]
+        scroll_y: f32,
         /// Optional host-rendered text-editing caret. API v5 renders this as a thin
         /// blinking vertical line at the correct shaped and wrapped text position.
         #[serde(default)]
