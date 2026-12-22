@@ -11,7 +11,7 @@ The workspace contains two relevant host-side crates:
 - `neothesia-plugin-api`: shared serializable types, manifest constants, permission names, limits, API version constants, and export names;
 - `neothesia-plugin-host`: package installation, plugin discovery, activation persistence, capability enforcement, sandbox configuration, runtime lifecycle, host-mediated file requests, and per-song storage.
 
-The reference plugin is in `plugins/example-neothesia-plugin`. Complete real-world consumers are the separate finger-numbers and explanation-dots plugins; the host crate also contains end-to-end host-level verification harnesses for both.
+The reference plugin is in `plugins/example-neothesia-plugin`. It intentionally remains an API v6 plugin as a backwards-compatibility fixture while the current host/API version is v7. Complete real-world consumers are the separate finger-numbers and explanation-dots plugins; the host crate also contains end-to-end host-level verification harnesses for both.
 
 API v7 is still experimental, but it is sufficient for non-destructive waterfall annotation plugins. It is not a song-editing API.
 
@@ -75,7 +75,7 @@ Example:
   "id": "neothesia.example-plugin",
   "name": "Example Plugin",
   "version": "0.1.0",
-  "description": "Reference plugin for API v7.",
+  "description": "Example plugin manifest.",
   "authors": ["Neothesia contributors"],
   "api_version": 7,
   "wasm": "neothesia_example_plugin.wasm",
