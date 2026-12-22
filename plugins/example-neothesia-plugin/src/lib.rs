@@ -208,6 +208,7 @@ pub fn neothesia_plugin_event(input: String) -> FnResult<String> {
                 _ => (Vec::new(), false),
             }
         }
+        PluginEvent::ScrollInput { .. } => (Vec::new(), false),
         PluginEvent::FileImportFinished { result, .. } => {
             let message = match result {
                 PluginImportResult::Loaded { content } => {

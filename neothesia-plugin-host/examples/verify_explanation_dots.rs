@@ -9,7 +9,7 @@ use neothesia_plugin_host::{
     api::{
         KeyboardInput, PlaybackFrame, PluginEvent, PluginExportResult, PluginIcon,
         PluginImportResult, PluginMouseButton, PluginNote, PluginTrack, PointerInput, PointerPhase,
-        SongSummary,
+        ScrollInput, SongSummary,
     },
     install_package,
 };
@@ -257,6 +257,63 @@ fn main() {
         "explanation dot should survive reload"
     );
 
+    // Long explanations remain editable: typing at the end automatically scrolls
+    // enough to keep the host-rendered caret inside the editor viewport.
+    pointer_click(&mut manager, 1263.0, 176.0, 0);
+    pointer_click(&mut manager, 1041.0, 393.0, 0);
+    let filler = "vertical scrolling makes this long explanation readable. ".repeat(18);
+    assert!(filler.len() > 900);
+    type_text(&mut manager, &filler);
+    dispatch_frame(&mut manager);
+    let editor_scroll = long_text_scroll(&manager);
+    assert!(
+        editor_scroll > 0.0,
+        "typing at the end of a long editor document should auto-scroll, got {editor_scroll}"
+    );
+    assert!(
+        manager.ui_overlay_commands().iter().any(|command| matches!(
+            command,
+            neothesia_plugin_host::api::OverlayCommand::Text {
+                text,
+                caret: Some(_),
+                ..
+            } if text.starts_with("hello world!")
+        )),
+        "scrolled editor should retain a host-rendered caret"
+    );
+
+    // Positive wheel deltas move upward through editor content.
+    scroll(&mut manager, 1000.0, 200.0, 500.0);
+    dispatch_frame(&mut manager);
+    assert_eq!(
+        long_text_scroll(&manager),
+        0.0,
+        "large upward scroll should return the editor to the beginning"
+    );
+
+    // Save the long text, reopen the stationary viewer, and scroll it downward.
+    pointer_click(&mut manager, 1201.0, 393.0, 0);
+    assert!(
+        stored_data(&manager, &manifest.id)["dots"][0]["text"]
+            .as_str()
+            .unwrap()
+            .len()
+            > 900
+    );
+    pointer_click(&mut manager, 1263.0, 176.0, 0);
+    dispatch_frame(&mut manager);
+    assert_eq!(long_text_scroll(&manager), 0.0);
+    scroll(&mut manager, 1000.0, 200.0, -500.0);
+    dispatch_frame(&mut manager);
+    let viewer_scroll = long_text_scroll(&manager);
+    assert!(
+        viewer_scroll > 0.0,
+        "viewer should scroll downward, got {viewer_scroll}"
+    );
+    scroll(&mut manager, 1000.0, 200.0, 500.0);
+    dispatch_frame(&mut manager);
+    assert_eq!(long_text_scroll(&manager), 0.0);
+
     for plugin in manager.plugins() {
         assert!(
             matches!(plugin.status, neothesia_plugin_host::PluginStatus::Active),
@@ -357,6 +414,34 @@ fn pointer_click(manager: &mut PluginManager, x: f32, y: f32, waterfall_time_ns:
         },
     });
     press || release
+}
+
+fn scroll(manager: &mut PluginManager, x: f32, y: f32, delta_y: f32) -> bool {
+    manager.dispatch_event(&PluginEvent::ScrollInput {
+        input: ScrollInput {
+            song_key: SONG_KEY.into(),
+            x,
+            y,
+            delta_x: 0.0,
+            delta_y,
+            time_ms: 1000.0,
+        },
+    })
+}
+
+fn long_text_scroll(manager: &PluginManager) -> f32 {
+    manager
+        .ui_overlay_commands()
+        .iter()
+        .find_map(|command| match command {
+            neothesia_plugin_host::api::OverlayCommand::Text { text, scroll_y, .. }
+                if text.starts_with("hello world!") =>
+            {
+                Some(*scroll_y)
+            }
+            _ => None,
+        })
+        .expect("expected a scrollable long explanation text command")
 }
 
 fn type_text(manager: &mut PluginManager, text: &str) {
