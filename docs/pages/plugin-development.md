@@ -1,6 +1,6 @@
 # Plugin Development
 
-This document describes plugin API v4 and the intended GitHub workflow for developing plugins.
+This document describes plugin API v6 and the intended GitHub workflow for developing plugins.
 
 ## Architecture overview
 
@@ -13,29 +13,29 @@ The workspace contains two relevant host-side crates:
 
 The reference plugin is in `plugins/example-neothesia-plugin`. Complete real-world consumers are the separate finger-numbers and explanation-dots plugins; the host crate also contains end-to-end host-level verification harnesses for both.
 
-API v4 is still experimental, but it is sufficient for non-destructive waterfall annotation plugins. It is not a song-editing API.
+API v6 is still experimental, but it is sufficient for non-destructive waterfall annotation plugins. It is not a song-editing API.
 
-## What API v4 can and cannot do
+## What API v6 can and cannot do
 
-API v4 plugins can:
+API v6 plugins can:
 
 - receive a full snapshot of tracks and notes when a song is selected or loaded;
 - use deterministic `(track_id, note_id)` note identities and exact nanosecond timing fields;
 - receive per-frame playback state;
 - receive host-computed visible waterfall note geometry;
-- draw simple declarative rectangles and text over the waterfall;
+- draw simple declarative rectangles and text over the waterfall, including wrapped and vertically scrollable text;
 - declare note-head label occupancy so built-in note names move aside or yield to higher-priority plugin labels;
-- receive pointer presses/releases in the waterfall area, including the topmost hit note;
-- receive keyboard presses/releases in the playing scene;
+- receive pointer presses/releases in the waterfall area, including the topmost hit note and exact waterfall timestamp;
+- receive keyboard and mouse-wheel/precision-touchpad scroll input in the playing scene;
 - consume input events before Neothesia's built-in handlers process them;
-- register simple text buttons in the playing scene top bar;
+- register simple text or curated-icon buttons in the playing scene top bar;
 - keep the top bar expanded while a plugin-owned menu anchored beneath it is open;
 - register small badges/buttons on track cards in the track-selection screen;
 - load and save plugin-owned opaque JSON data for the current song;
 - ask the host to pause playback;
 - ask the host for user-mediated UTF-8 text file import/export dialogs.
 
-API v4 plugins cannot:
+API v6 plugins cannot:
 
 - construct arbitrary native/Nuon widgets;
 - mutate notes, tracks, playback position, or the MIDI file;
@@ -44,7 +44,7 @@ API v4 plugins cannot:
 - render custom GPU primitives beyond rectangles and text;
 - receive pointer motion or pointer events inside the top bar/keyboard areas.
 
-Declarative overlay menus and popups are possible by combining `set_overlay`, pointer input, keyboard input, and input consumption. This is intentionally less flexible than native widgets, but it is portable and sandbox-friendly.
+Declarative overlay menus and popups are possible by combining overlay planes, pointer/scroll input, keyboard input, input consumption, and host-rendered text carets. This is intentionally less flexible than native widgets, but it is portable and sandbox-friendly.
 
 The lack of song mutation is intentional. A future mutation API must be transactional and validated, especially because changing notes requires rebuilding playback and waterfall state safely.
 
@@ -52,7 +52,7 @@ The lack of song mutation is intentional. A future mutation API must be transact
 
 A plugin package is a zip archive. The install dialog accepts `.zip` and `.neothesia-plugin` files.
 
-API v4 uses two files in the archive root:
+API v6 uses two files in the archive root:
 
 ```text
 plugin.json
@@ -588,7 +588,7 @@ Keep a compatibility table in the plugin README:
 
 | Plugin version | Plugin API | Compatible host |
 | -------------- | ---------- | --------------- |
-| `0.1.x` | `4` | plugin-enabled fork with API v4 support |
+| `0.1.x` | `6` | plugin-enabled fork with API v6 support |
 
 ### Pull requests
 

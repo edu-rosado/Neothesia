@@ -2,16 +2,16 @@
 
 Neothesia can load sandboxed WebAssembly plugins. Plugin support is currently experimental and is available in the plugin-enabled fork.
 
-## Plugin API v4 status
+## Plugin API v6 status
 
-API version 4 exposes non-destructive host capabilities suitable for waterfall annotation plugins:
+API version 6 exposes non-destructive host capabilities suitable for waterfall annotation plugins:
 
 - song track/note snapshots with deterministic `(track_id, note_id)` note identities;
 - playback state and visible waterfall note geometry;
-- simple rectangle/text overlays over the waterfall;
+- simple rectangle/text overlays over the waterfall, including wrapped and vertically scrollable text;
 - coordination with built-in note-name labels to avoid note-head collisions;
-- pointer and keyboard input in the playing scene, including input consumption for plugin popups;
-- simple plugin-contributed buttons in the playing scene top bar;
+- pointer, keyboard, and scroll input in the playing scene, including input consumption for plugin popups;
+- simple plugin-contributed text or curated-icon buttons in the playing scene top bar;
 - small plugin badges on track cards;
 - pause requests;
 - user-mediated text file import/export;
@@ -19,7 +19,7 @@ API version 4 exposes non-destructive host capabilities suitable for waterfall a
 
 This is enough to implement features such as finger-number annotations as plugins. It is not a complete native UI framework, and plugins cannot mutate notes or the MIDI file.
 
-Plugins built for API v1/v2 can still be loaded, subject to the capabilities available to those API versions.
+Plugins built for older API versions can still be loaded, subject to the capabilities available to those API versions.
 
 ## Installing a plugin
 
@@ -74,7 +74,7 @@ Plugins run in a WebAssembly sandbox with restrictive defaults:
 - plugin calls have execution time and fuel limits;
 - file import/export is user-mediated and does not expose arbitrary filesystem paths to the plugin.
 
-This is meaningful isolation, but it is not a reason to install unknown binaries carelessly. WebAssembly plugins are still executable code, and API v4 deliberately gives capable plugins access to song, overlay, input, file-content, pause, and per-song data capabilities according to their manifest permissions.
+This is meaningful isolation, but it is not a reason to install unknown binaries carelessly. WebAssembly plugins are still executable code, and API v6 deliberately gives capable plugins access to song, overlay, input, file-content, pause, and per-song data capabilities according to their manifest permissions.
 
 Before installing a plugin, check its permission list in the package manifest or documentation. For example, a waterfall visualization plugin normally should not need file import/export or keyboard input.
 
