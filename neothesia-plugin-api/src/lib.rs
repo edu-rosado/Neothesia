@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 pub const PLUGIN_MANIFEST_FORMAT: &str = "neothesia-plugin";
 pub const PLUGIN_MANIFEST_VERSION: u32 = 1;
 pub const MIN_PLUGIN_API_VERSION: u32 = 1;
-pub const PLUGIN_API_VERSION: u32 = 6;
+pub const PLUGIN_API_VERSION: u32 = 7;
 
 pub const PLUGIN_INIT_EXPORT: &str = "neothesia_plugin_init";
 pub const PLUGIN_SHUTDOWN_EXPORT: &str = "neothesia_plugin_shutdown";
@@ -26,6 +26,7 @@ pub const MAX_EXPORT_FILE_NAME_CHARS: usize = 128;
 pub const MAX_TRACK_BADGES_PER_PLUGIN: usize = 256;
 pub const MAX_TRACK_BADGE_LABEL_CHARS: usize = 8;
 pub const MAX_SONG_KEY_CHARS: usize = 128;
+pub const MAX_CLIPBOARD_TEXT_BYTES: usize = 1024 * 1024;
 
 pub mod permissions {
     /// Read the full track and note snapshot when a song is loaded.
@@ -50,8 +51,12 @@ pub mod permissions {
     pub const FILE_EXPORT: &str = "file.export";
     /// Contribute small declarative badges/buttons to track cards in the track-selection page.
     pub const UI_TRACK_BADGES: &str = "ui.track_badges";
+    /// Read text from the user's clipboard through explicit host mediation.
+    pub const CLIPBOARD_READ: &str = "clipboard.read";
+    /// Write text to the user's clipboard through explicit host mediation.
+    pub const CLIPBOARD_WRITE: &str = "clipboard.write";
 
-    pub const ALL: [&str; 11] = [
+    pub const ALL: [&str; 13] = [
         SONG_READ,
         PLAYBACK_READ,
         WATERFALL_OVERLAY,
@@ -63,6 +68,8 @@ pub mod permissions {
         FILE_IMPORT,
         FILE_EXPORT,
         UI_TRACK_BADGES,
+        CLIPBOARD_READ,
+        CLIPBOARD_WRITE,
     ];
 
     pub fn introduced_in(permission: &str) -> Option<u32> {
@@ -72,6 +79,7 @@ pub mod permissions {
             PLAYBACK_PAUSE | KEYBOARD_INPUT | FILE_IMPORT | FILE_EXPORT | UI_TRACK_BADGES => {
                 Some(3)
             }
+            CLIPBOARD_READ | CLIPBOARD_WRITE => Some(7),
             _ => None,
         }
     }
@@ -402,6 +410,40 @@ pub struct ScrollInput {
     pub time_ms: f64,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TextPointerPhase {
+    Pressed,
+    Dragged,
+    Released,
+}
+
+/// Pointer interaction with a host-hit-tested interactive overlay text command.
+/// Coordinates are logical viewport coordinates. `byte_index` is calculated by the
+/// host using the real shaped and wrapped text layout, including its current scroll
+/// offset, and is always a UTF-8 boundary in that command's source text.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TextPointerInput {
+    pub song_key: String,
+    pub text_id: String,
+    pub phase: TextPointerPhase,
+    pub x: f32,
+    pub y: f32,
+    pub byte_index: usize,
+    pub time_ms: f64,
+    pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub super_key: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum PluginClipboardResult {
+    Loaded { content: String },
+    Failed { message: String },
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum PluginImportResult {
@@ -447,6 +489,17 @@ pub enum PluginEvent {
     ScrollInput {
         input: ScrollInput,
     },
+    /// Press, drag, or release over an overlay text command that declared `text_id`.
+    /// API v7 and newer; routed only to the plugin owning that overlay command.
+    TextPointerInput {
+        input: TextPointerInput,
+    },
+    /// Result of a clipboard read requested with `RequestClipboardText`.
+    /// API v7 and newer; routed only to the requesting plugin.
+    ClipboardTextFinished {
+        request_id: String,
+        result: PluginClipboardResult,
+    },
     FileImportFinished {
         request_id: String,
         result: PluginImportResult,
@@ -491,6 +544,22 @@ pub struct OverlayCaret {
     pub byte_index: usize,
     /// RGBA color used for the thin blinking caret.
     pub color: [u8; 4],
+    /// When true, API v7 adjusts the effective vertical scroll offset using the real
+    /// shaped layout so the caret is visible immediately. Plugins normally set this
+    /// while editing or moving the caret, and clear it while the user intentionally
+    /// scrolls away from the caret. Older hosts ignore this serde-defaulted field.
+    #[serde(default)]
+    pub follow: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct OverlaySelection {
+    /// Byte index of one selection end in the accompanying text.
+    pub start: usize,
+    /// Byte index of the other selection end in the accompanying text.
+    pub end: usize,
+    /// RGBA color used for the exact shaped selection highlight.
+    pub color: [u8; 4],
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -527,10 +596,20 @@ pub enum OverlayCommand {
         /// the clipping rectangle.
         #[serde(default)]
         scroll_y: f32,
+        /// Optional host-rendered selection highlight. API v7 calculates highlight
+        /// spans from the real shaped, wrapped layout instead of requiring plugins
+        /// to approximate glyph geometry.
+        #[serde(default)]
+        selection: Option<OverlaySelection>,
         /// Optional host-rendered text-editing caret. API v5 renders this as a thin
         /// blinking vertical line at the correct shaped and wrapped text position.
         #[serde(default)]
         caret: Option<OverlayCaret>,
+        /// Optional stable interactive text identifier. API v7 uses this to route
+        /// exact press/drag/release hit positions to the owning plugin. It must be
+        /// unique among this plugin's currently visible interactive text commands.
+        #[serde(default)]
+        text_id: Option<String>,
     },
 }
 
@@ -622,6 +701,16 @@ pub enum PluginAction {
     },
     /// Remove all track badges owned by this plugin.
     ClearTrackBadges,
+    /// Write text to the user's clipboard. The write is fire-and-forget; clipboard
+    /// ownership is a user-visible host operation and does not produce a result event.
+    SetClipboardText {
+        text: String,
+    },
+    /// Ask the host to read the current clipboard text. The asynchronous result is
+    /// delivered as `ClipboardTextFinished` to the requesting plugin only.
+    RequestClipboardText {
+        request_id: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -686,7 +775,12 @@ mod tests {
             .validate()
             .is_ok()
         );
-        assert!(manifest(4, &permissions::ALL).validate().is_ok());
+        assert!(manifest(7, &permissions::ALL).validate().is_ok());
+        assert!(
+            manifest(PLUGIN_API_VERSION, &permissions::ALL)
+                .validate()
+                .is_ok()
+        );
     }
 
     #[test]
@@ -700,6 +794,11 @@ mod tests {
         );
         assert!(
             manifest(2, &[permissions::KEYBOARD_INPUT])
+                .validate()
+                .is_err()
+        );
+        assert!(
+            manifest(6, &[permissions::CLIPBOARD_READ])
                 .validate()
                 .is_err()
         );

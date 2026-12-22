@@ -125,7 +125,9 @@ pub fn neothesia_plugin_event(input: String) -> FnResult<String> {
                     vertical_align: OverlayAlign::Center,
                     wrap: false,
                     scroll_y: 0.0,
+                    selection: None,
                     caret: None,
+                    text_id: None,
                 },
             ];
 
@@ -272,7 +274,9 @@ pub fn neothesia_plugin_event(input: String) -> FnResult<String> {
                 false,
             )
         }
-        PluginEvent::TrackBadgeClicked { .. } => (Vec::new(), false),
+        PluginEvent::TrackBadgeClicked { .. }
+        | PluginEvent::TextPointerInput { .. }
+        | PluginEvent::ClipboardTextFinished { .. } => (Vec::new(), false),
     };
     respond_with(actions, consume_input)
 }

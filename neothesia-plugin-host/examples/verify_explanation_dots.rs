@@ -7,9 +7,9 @@ use std::{
 use neothesia_plugin_host::{
     PluginHostRequest, PluginManager,
     api::{
-        KeyboardInput, PlaybackFrame, PluginEvent, PluginExportResult, PluginIcon,
-        PluginImportResult, PluginMouseButton, PluginNote, PluginTrack, PointerInput, PointerPhase,
-        ScrollInput, SongSummary,
+        KeyboardInput, PlaybackFrame, PluginClipboardResult, PluginEvent, PluginExportResult,
+        PluginIcon, PluginImportResult, PluginMouseButton, PluginNote, PluginTrack, PointerInput,
+        PointerPhase, ScrollInput, SongSummary, TextPointerInput, TextPointerPhase,
     },
     install_package,
 };
@@ -84,6 +84,162 @@ fn main() {
     );
 
     type_text(&mut manager, "hello");
+
+    // Exact text-pointer events select the whole draft. The host calculates these
+    // byte indexes in the real application; dispatching them directly verifies the
+    // plugin-side selection/editing behavior.
+    assert!(text_pointer(&mut manager, TextPointerPhase::Pressed, 0));
+    assert!(text_pointer(&mut manager, TextPointerPhase::Dragged, 5));
+    assert!(text_pointer(&mut manager, TextPointerPhase::Released, 5));
+    dispatch_frame(&mut manager);
+    assert!(
+        manager.ui_overlay_commands().iter().any(|command| matches!(
+            command,
+            neothesia_plugin_host::api::OverlayCommand::Text {
+                selection: Some(selection),
+                text_id: Some(text_id),
+                ..
+            } if selection.start == 0 && selection.end == 5 && text_id == "editor-body"
+        )),
+        "editor overlay should carry the exact mouse-selected byte range"
+    );
+
+    // Ctrl+C writes only the selection through the host clipboard capability.
+    assert!(key_modifiers(
+        &mut manager,
+        "c",
+        None,
+        PointerPhase::Pressed,
+        false,
+        true
+    ));
+    let requests = manager.take_host_requests();
+    assert!(
+        requests.iter().any(|request| matches!(
+            request,
+            PluginHostRequest::WriteClipboardText { text, .. } if text == "hello"
+        )),
+        "Ctrl+C should write the selected text to the host clipboard"
+    );
+
+    // Pasting over the selection replaces it. The clipboard read is asynchronous
+    // and host-mediated, so the verifier completes it explicitly.
+    assert!(key_modifiers(
+        &mut manager,
+        "v",
+        None,
+        PointerPhase::Pressed,
+        false,
+        true
+    ));
+    let requests = manager.take_host_requests();
+    assert!(
+        requests.iter().any(|request| matches!(
+            request,
+            PluginHostRequest::ReadClipboardText { request_id, .. } if request_id == "editor-paste"
+        )),
+        "Ctrl+V should request host clipboard text"
+    );
+    manager.dispatch_event(&PluginEvent::ClipboardTextFinished {
+        request_id: "editor-paste".into(),
+        result: PluginClipboardResult::Loaded {
+            content: "hello".into(),
+        },
+    });
+
+    // Ctrl+A plus Ctrl+X copies and deletes the whole draft; another paste restores it.
+    assert!(key_modifiers(
+        &mut manager,
+        "a",
+        None,
+        PointerPhase::Pressed,
+        false,
+        true
+    ));
+    assert!(key_modifiers(
+        &mut manager,
+        "x",
+        None,
+        PointerPhase::Pressed,
+        false,
+        true
+    ));
+    let requests = manager.take_host_requests();
+    assert!(
+        requests.iter().any(|request| matches!(
+            request,
+            PluginHostRequest::WriteClipboardText { text, .. } if text == "hello"
+        )),
+        "Ctrl+X should write the selection before deleting it"
+    );
+    dispatch_frame(&mut manager);
+    assert!(
+        manager.ui_overlay_commands().iter().any(|command| matches!(
+            command,
+            neothesia_plugin_host::api::OverlayCommand::Text { text, .. } if text.is_empty()
+        )),
+        "Ctrl+X should delete the selected draft text"
+    );
+    assert!(key_modifiers(
+        &mut manager,
+        "v",
+        None,
+        PointerPhase::Pressed,
+        false,
+        true
+    ));
+    let _ = manager.take_host_requests();
+    manager.dispatch_event(&PluginEvent::ClipboardTextFinished {
+        request_id: "editor-paste".into(),
+        result: PluginClipboardResult::Loaded {
+            content: "hello".into(),
+        },
+    });
+
+    // Shift+Arrow selection is keyboard-driven and Unicode/byte-index based. Start
+    // at the end of hello and extend three characters left.
+    for _ in 0..3 {
+        key_modifiers(
+            &mut manager,
+            "arrow_left",
+            None,
+            PointerPhase::Pressed,
+            true,
+            false,
+        );
+    }
+    dispatch_frame(&mut manager);
+    assert!(
+        manager.ui_overlay_commands().iter().any(|command| matches!(
+            command,
+            neothesia_plugin_host::api::OverlayCommand::Text {
+                selection: Some(selection),
+                ..
+            } if selection.start == 2 && selection.end == 5
+        )),
+        "shift+arrow should produce a host-rendered selection"
+    );
+    key_modifiers(
+        &mut manager,
+        "arrow_right",
+        None,
+        PointerPhase::Pressed,
+        false,
+        false,
+    );
+    dispatch_frame(&mut manager);
+    assert!(
+        !manager.ui_overlay_commands().iter().any(|command| matches!(
+            command,
+            neothesia_plugin_host::api::OverlayCommand::Text {
+                selection: Some(_),
+                text_id: Some(_),
+                ..
+            }
+        )),
+        "plain arrow movement should collapse the selection"
+    );
+
     dispatch_frame(&mut manager);
     assert!(
         manager.ui_overlay_commands().iter().any(|command| matches!(
@@ -131,6 +287,62 @@ fn main() {
         Some(" "),
         PointerPhase::Released
     ));
+
+    // Viewer text is read-only but supports exact mouse selection and clipboard copy.
+    assert!(text_pointer_in(
+        &mut manager,
+        "viewer-body",
+        TextPointerPhase::Pressed,
+        0
+    ));
+    assert!(text_pointer_in(
+        &mut manager,
+        "viewer-body",
+        TextPointerPhase::Dragged,
+        5
+    ));
+    assert!(text_pointer_in(
+        &mut manager,
+        "viewer-body",
+        TextPointerPhase::Released,
+        5
+    ));
+    dispatch_frame(&mut manager);
+    assert!(
+        manager.ui_overlay_commands().iter().any(|command| matches!(
+            command,
+            neothesia_plugin_host::api::OverlayCommand::Text {
+                selection: Some(selection),
+                text_id: Some(text_id),
+                ..
+            } if selection.start == 0 && selection.end == 5 && text_id == "viewer-body"
+        )),
+        "viewer overlay should carry the mouse-selected byte range"
+    );
+    assert!(key_modifiers(
+        &mut manager,
+        "a",
+        None,
+        PointerPhase::Pressed,
+        false,
+        true
+    ));
+    assert!(key_modifiers(
+        &mut manager,
+        "c",
+        None,
+        PointerPhase::Pressed,
+        false,
+        true
+    ));
+    let requests = manager.take_host_requests();
+    assert!(
+        requests.iter().any(|request| matches!(
+            request,
+            PluginHostRequest::WriteClipboardText { text, .. } if text == "hello world"
+        )),
+        "Ctrl+A/C in the viewer should copy the full read-only explanation"
+    );
 
     // Open the editor, append an exclamation mark, and save.
     let consumed = pointer_click(&mut manager, 1041.0, 393.0, 0);
@@ -452,11 +664,49 @@ fn type_text(manager: &mut PluginManager, text: &str) {
     }
 }
 
+fn text_pointer(manager: &mut PluginManager, phase: TextPointerPhase, byte_index: usize) -> bool {
+    text_pointer_in(manager, "editor-body", phase, byte_index)
+}
+
+fn text_pointer_in(
+    manager: &mut PluginManager,
+    text_id: &str,
+    phase: TextPointerPhase,
+    byte_index: usize,
+) -> bool {
+    manager.dispatch_event(&PluginEvent::TextPointerInput {
+        input: TextPointerInput {
+            song_key: SONG_KEY.into(),
+            text_id: text_id.into(),
+            phase,
+            x: 1000.0,
+            y: 200.0,
+            byte_index,
+            time_ms: 1000.0,
+            shift: false,
+            ctrl: false,
+            alt: false,
+            super_key: false,
+        },
+    })
+}
+
 fn key(
     manager: &mut PluginManager,
     key_name: &str,
     text: Option<&str>,
     phase: PointerPhase,
+) -> bool {
+    key_modifiers(manager, key_name, text, phase, false, false)
+}
+
+fn key_modifiers(
+    manager: &mut PluginManager,
+    key_name: &str,
+    text: Option<&str>,
+    phase: PointerPhase,
+    shift: bool,
+    ctrl: bool,
 ) -> bool {
     manager.dispatch_event(&PluginEvent::KeyboardInput {
         input: KeyboardInput {
@@ -464,8 +714,8 @@ fn key(
             phase,
             key: key_name.into(),
             text: text.map(str::to_string),
-            shift: false,
-            ctrl: false,
+            shift,
+            ctrl,
             alt: false,
             super_key: false,
             repeat: false,

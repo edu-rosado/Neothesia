@@ -2,9 +2,9 @@
 
 Neothesia can load sandboxed WebAssembly plugins. Plugin support is currently experimental and is available in the plugin-enabled fork.
 
-## Plugin API v6 status
+## Plugin API v7 status
 
-API version 6 exposes non-destructive host capabilities suitable for waterfall annotation plugins:
+API version 7 exposes non-destructive host capabilities suitable for waterfall annotation plugins:
 
 - song track/note snapshots with deterministic `(track_id, note_id)` note identities;
 - playback state and visible waterfall note geometry;
@@ -15,6 +15,8 @@ API version 6 exposes non-destructive host capabilities suitable for waterfall a
 - small plugin badges on track cards;
 - pause requests;
 - user-mediated text file import/export;
+- host-mediated clipboard text read/write permissions;
+- exact host-rendered editing carets, text selections, caret-follow scrolling, and interactive text hit positions;
 - plugin-owned per-song JSON storage.
 
 This is enough to implement features such as finger-number annotations as plugins. It is not a complete native UI framework, and plugins cannot mutate notes or the MIDI file.
@@ -74,7 +76,7 @@ Plugins run in a WebAssembly sandbox with restrictive defaults:
 - plugin calls have execution time and fuel limits;
 - file import/export is user-mediated and does not expose arbitrary filesystem paths to the plugin.
 
-This is meaningful isolation, but it is not a reason to install unknown binaries carelessly. WebAssembly plugins are still executable code, and API v6 deliberately gives capable plugins access to song, overlay, input, file-content, pause, and per-song data capabilities according to their manifest permissions.
+This is meaningful isolation, but it is not a reason to install unknown binaries carelessly. WebAssembly plugins are still executable code, and API v7 deliberately gives capable plugins access to song, overlay, input, file-content, clipboard, pause, and per-song data capabilities according to their manifest permissions.
 
 Before installing a plugin, check its permission list in the package manifest or documentation. For example, a waterfall visualization plugin normally should not need file import/export or keyboard input.
 

@@ -33,6 +33,7 @@ bytes.workspace = true
 lilt.workspace = true
 winit.workspace = true
 rfd.workspace = true
+arboard.workspace = true
 
 cpal.workspace = true
 fluidlite = { workspace = true, optional = true }

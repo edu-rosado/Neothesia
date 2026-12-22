@@ -1,6 +1,6 @@
 # Plugin Development
 
-This document describes plugin API v6 and the intended GitHub workflow for developing plugins.
+This document describes plugin API v7 and the intended GitHub workflow for developing plugins.
 
 ## Architecture overview
 
@@ -13,11 +13,11 @@ The workspace contains two relevant host-side crates:
 
 The reference plugin is in `plugins/example-neothesia-plugin`. Complete real-world consumers are the separate finger-numbers and explanation-dots plugins; the host crate also contains end-to-end host-level verification harnesses for both.
 
-API v6 is still experimental, but it is sufficient for non-destructive waterfall annotation plugins. It is not a song-editing API.
+API v7 is still experimental, but it is sufficient for non-destructive waterfall annotation plugins. It is not a song-editing API.
 
-## What API v6 can and cannot do
+## What API v7 can and cannot do
 
-API v6 plugins can:
+API v7 plugins can:
 
 - receive a full snapshot of tracks and notes when a song is selected or loaded;
 - use deterministic `(track_id, note_id)` note identities and exact nanosecond timing fields;
@@ -33,16 +33,19 @@ API v6 plugins can:
 - register small badges/buttons on track cards in the track-selection screen;
 - load and save plugin-owned opaque JSON data for the current song;
 - ask the host to pause playback;
-- ask the host for user-mediated UTF-8 text file import/export dialogs.
+- ask the host for user-mediated UTF-8 text file import/export dialogs;
+- render exact host-calculated text selections and use exact caret-follow scrolling;
+- receive exact press/drag/release byte positions for interactive overlay text;
+- read or write clipboard text through explicit host-mediated clipboard permissions.
 
-API v6 plugins cannot:
+API v7 plugins cannot:
 
 - construct arbitrary native/Nuon widgets;
 - mutate notes, tracks, playback position, or the MIDI file;
 - resume playback (pause is intentionally one-way);
 - access the filesystem, network, environment variables, or arbitrary host memory;
 - render custom GPU primitives beyond rectangles and text;
-- receive pointer motion or pointer events inside the top bar/keyboard areas.
+- receive generic pointer motion or pointer events inside the top bar/keyboard areas (API v7 text hit-testing is limited to press/drag/release over declared interactive text).
 
 Declarative overlay menus and popups are possible by combining overlay planes, pointer/scroll input, keyboard input, input consumption, and host-rendered text carets. This is intentionally less flexible than native widgets, but it is portable and sandbox-friendly.
 
@@ -52,7 +55,7 @@ The lack of song mutation is intentional. A future mutation API must be transact
 
 A plugin package is a zip archive. The install dialog accepts `.zip` and `.neothesia-plugin` files.
 
-API v6 uses two files in the archive root:
+API v7 uses two files in the archive root:
 
 ```text
 plugin.json
@@ -72,9 +75,9 @@ Example:
   "id": "neothesia.example-plugin",
   "name": "Example Plugin",
   "version": "0.1.0",
-  "description": "Reference plugin for API v6.",
+  "description": "Reference plugin for API v7.",
   "authors": ["Neothesia contributors"],
-  "api_version": 6,
+  "api_version": 7,
   "wasm": "neothesia_example_plugin.wasm",
   "permissions": [
     "song.read",
@@ -103,7 +106,7 @@ Field rules:
 | `version` | Human-readable plugin version |
 | `description` | Optional display text |
 | `authors` | Optional array of names or contact strings |
-| `api_version` | `1` through `6`; older plugins remain loadable subject to their original capability model |
+| `api_version` | `1` through `7`; older plugins remain loadable subject to their original capability model |
 | `wasm` | A plain `.wasm` file name in the package root; directories are not allowed |
 | `permissions` | Zero or more known permission strings, without duplicates. API v1 must not declare permissions. Permissions may not come from a newer API than the manifest declares. |
 
@@ -122,6 +125,8 @@ Field rules:
 | `file.import` | v3 | may request a user-mediated UTF-8 file import dialog |
 | `file.export` | v3 | may request a user-mediated text file export dialog |
 | `ui.track_badges` | v3 | may register small badges/buttons on track cards |
+| `clipboard.read` | v7 | may request asynchronous host-mediated clipboard text reads |
+| `clipboard.write` | v7 | may write text to the user clipboard through the host |
 
 Permissions are enforced by the host. If a plugin uses an action without the required permission, returns invalid capability data, or exceeds action limits, the host disables that plugin for the session and reports an error.
 
@@ -184,7 +189,7 @@ All functions receive JSON as text and return JSON as text. The normal return ty
 }
 ```
 
-`consume_input` is meaningful only while handling `pointer_input`, `keyboard_input`, or `scroll_input`. When true, Neothesia's built-in handlers do not process that same event. It is ignored for all other events. If a plugin returns invalid actions and is disabled, its consumption request is also ignored.
+`consume_input` is meaningful only while handling `pointer_input`, `keyboard_input`, `scroll_input`, or `text_pointer_input`. When true, Neothesia's built-in handlers do not process that same event. It is ignored for all other events. If a plugin returns invalid actions and is disabled, its consumption request is also ignored.
 
 For modal plugin popups, consume both the press and release phases of relevant keys. For example, if Escape closes a popup on release but the press was not consumed—or the release is allowed through after closing—the host may also process Escape as “leave the playing scene.”
 
@@ -265,6 +270,18 @@ The event contains logical cursor coordinates, horizontal/vertical logical delta
 
 Scroll events can be consumed like pointer and keyboard events.
 
+### `text_pointer_input`
+
+API v7 and newer. Sent only to the owning plugin when the user presses, drags, or releases over a `text` overlay command that declared `text_id`. Unlike generic pointer input, the host calculates `byte_index` using the real shaped, wrapped, aligned, clipped, and currently scrolled text layout. The byte index is therefore suitable for precise caret placement and mouse-drag selection without duplicating font metrics in the plugin.
+
+The event contains logical viewport coordinates, press/drag/release phase, current modifier state, waterfall time, the plugin-local `text_id`, and the exact `byte_index`. Drag events continue while the mouse remains held even if the pointer leaves the original text rectangle; the host clamps hit-testing to the rectangle so dragging past an edge can continue selection. The terminating release is consumed by the host input path and is not also delivered as ordinary `pointer_input`, preventing accidental button activation at the drag end point.
+
+Interactive text IDs follow the same lowercase ASCII/digit/hyphen/underscore validation as other plugin UI IDs and should be unique among the plugin's currently visible interactive text commands.
+
+### `clipboard_text_finished`
+
+API v7 and newer. Delivered only to the plugin that requested clipboard text. The result is either `loaded` with UTF-8 clipboard text or `failed` with a host error message. Clipboard text is limited to 1 MiB.
+
 ### `keyboard_input`
 
 Sent to plugins with `keyboard.input` for key presses and releases in the playing scene.
@@ -326,16 +343,26 @@ Requires `waterfall.overlay`. API v5 atomically replaces a second, higher waterf
 The compositing contract is:
 
 1. ordinary overlay rectangles from all plugins;
-2. ordinary overlay text from all plugins;
-3. UI overlay rectangles from all plugins;
-4. UI overlay text from all plugins;
-5. host-rendered editing carets for the corresponding plane.
+2. ordinary overlay selection highlights from all plugins;
+3. ordinary overlay text from all plugins;
+4. UI overlay rectangles from all plugins;
+5. UI overlay selection highlights from all plugins;
+6. UI overlay text from all plugins;
+7. host-rendered editing carets for the corresponding plane.
 
 Consequently, a UI popup background can cover note labels emitted by another plugin, while text within each plane remains above that plane's background rectangles. This is deliberately not a general z-index system. Plugins should use the UI plane only while temporary UI is open and should not use it to make persistent annotations permanently obscure other plugins.
 
 API v5 also adds an optional `caret` object to `text` commands. It contains a UTF-8 `byte_index` and RGBA `color`. The host computes the shaped, word-wrapped caret position, including multiline text, and renders a thin blinking vertical caret. The byte index must be within the text and on a UTF-8 character boundary. Plugins should render only the source text itself; do not insert a caret glyph into the string.
 
 API v6 adds optional `scroll_y` to `text` commands. This vertical content offset is applied before clipping while the clipping rectangle remains fixed, making scrollable text possible. The host clamps the effective offset to the shaped content height for that rectangle. Plugins still own their logical scroll state and scrollbar UI; they should handle `scroll_input` and choose suitable maximum offsets. Because exact font metrics are host-dependent, a small amount of harmless internal overscroll is preferable to making the end unreachable.
+
+API v7 adds three text-editing capabilities:
+
+- optional `selection` with byte `start`, byte `end`, and RGBA color. The host calculates exact highlight spans from the shaped and word-wrapped text, clips them to the text rectangle, and renders them below the text but above popup backgrounds;
+- optional caret `follow`. When true, the host adjusts the effective vertical scroll using real text metrics so the caret becomes visible immediately at either overflow edge. Plugins normally set it after typing/caret movement and clear it while the user intentionally scrolls away with the wheel or PageUp/PageDown;
+- optional `text_id`, which enables exact `text_pointer_input` hit-testing for caret placement and mouse-drag selection.
+
+Selection and caret byte indexes must be UTF-8 boundaries within the accompanying source text. Newlines are logical line separators. Plugins should continue to store caret/selection state as byte indexes and must preserve Unicode boundary safety during editing.
 
 The same size and validation limits as `set_overlay` apply.
 
@@ -399,6 +426,14 @@ Requires `file.export`. Asks the host to show a user-mediated save-file dialog a
 
 The suggested file name must be a plain file name: no path separators or control characters. Export payloads are limited to 2 MiB. Completion is delivered as `file_export_finished`.
 
+### `set_clipboard_text`
+
+Requires `clipboard.write`. Writes UTF-8 text to the user's clipboard through the host. The operation is asynchronous inside the host but intentionally does not produce a completion event. Payloads are limited to 1 MiB.
+
+### `request_clipboard_text`
+
+Requires `clipboard.read`. Requests the current clipboard text. Completion is delivered asynchronously as `clipboard_text_finished` to the requesting plugin only. Clipboard access can fail when the clipboard is empty, unavailable, owned by another application, or contains non-text data; plugins should surface failure without corrupting editor state.
+
 ### `set_track_badge` / `clear_track_badges`
 
 Requires `ui.track_badges`. Adds or replaces a compact plugin-owned badge on a track card in the track-selection page.
@@ -452,8 +487,9 @@ The host currently applies these limits:
 | Manifest size | 1 MiB |
 | Per-song plugin payload | 1 MiB |
 | File import/export payload | 2 MiB |
+| Clipboard text payload | 1 MiB |
 | Overlay commands per update | 512 |
-| Overlay text length | 256 characters |
+| Overlay text length | 1,536 characters |
 | Note-label overrides | 512 |
 | Top-bar buttons per plugin | 4 |
 | Track badges per plugin | 256 |
@@ -588,7 +624,7 @@ Keep a compatibility table in the plugin README:
 
 | Plugin version | Plugin API | Compatible host |
 | -------------- | ---------- | --------------- |
-| `0.1.x` | `6` | plugin-enabled fork with API v6 support |
+| `0.1.x` | `7` | plugin-enabled fork with API v7 support |
 
 ### Pull requests
 

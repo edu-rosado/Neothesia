@@ -39,6 +39,12 @@ mod top_bar;
 
 type MsgFn = Box<dyn FnOnce(&mut PlayingScene, &mut Context)>;
 
+#[derive(Clone)]
+struct ActiveOverlayTextDrag {
+    plugin_id: String,
+    text_id: String,
+}
+
 fn on_async<T, Fut, FN>(future: Fut, f: FN) -> BoxFuture<MsgFn>
 where
     T: 'static,
@@ -75,6 +81,7 @@ pub struct PlayingScene {
 
     top_bar: TopBar,
     plugin_overlay: PluginOverlayRenderer,
+    active_text_drag: Option<ActiveOverlayTextDrag>,
     song_key: String,
 
     context: std::task::Context<'static>,
@@ -160,6 +167,7 @@ impl PlayingScene {
 
             top_bar: TopBar::new(),
             plugin_overlay: PluginOverlayRenderer::new(ctx),
+            active_text_drag: None,
             song_key,
 
             context: std::task::Context::from_waker(noop_waker_ref()),
@@ -263,6 +271,201 @@ impl PlayingScene {
 
         ctx.plugin_manager
             .dispatch_event(&neothesia_plugin_host::api::PluginEvent::PlaybackFrame { frame });
+    }
+
+    fn hit_test_interactive_overlay_text(
+        &self,
+        ctx: &Context,
+        x: f32,
+        y: f32,
+    ) -> Option<(String, String, usize)> {
+        fn scan_groups(
+            groups: Vec<(&str, &[neothesia_plugin_host::api::OverlayCommand])>,
+            x: f32,
+            y: f32,
+        ) -> Option<(String, String, usize)> {
+            for (plugin_id, commands) in groups.into_iter().rev() {
+                for command in commands.iter().rev() {
+                    let neothesia_plugin_host::api::OverlayCommand::Text {
+                        text_id: Some(text_id),
+                        ..
+                    } = command
+                    else {
+                        continue;
+                    };
+                    if let Some(byte_index) =
+                        plugin_overlay::overlay_text_byte_index(command, x, y, false)
+                    {
+                        return Some((plugin_id.to_string(), text_id.clone(), byte_index));
+                    }
+                }
+            }
+            None
+        }
+
+        // The UI plane is above all ordinary overlays. Within each plane, later
+        // plugins/commands render above earlier ones, so hit-test in reverse order.
+        scan_groups(ctx.plugin_manager.ui_overlay_commands_by_plugin(), x, y)
+            .or_else(|| scan_groups(ctx.plugin_manager.overlay_commands_by_plugin(), x, y))
+    }
+
+    fn interactive_overlay_text_byte_index(
+        &self,
+        ctx: &Context,
+        plugin_id: &str,
+        text_id: &str,
+        x: f32,
+        y: f32,
+    ) -> Option<usize> {
+        let groups = ctx
+            .plugin_manager
+            .ui_overlay_commands_by_plugin()
+            .into_iter()
+            .chain(ctx.plugin_manager.overlay_commands_by_plugin());
+        for (owner, commands) in groups {
+            if owner != plugin_id {
+                continue;
+            }
+            for command in commands.iter().rev() {
+                let neothesia_plugin_host::api::OverlayCommand::Text {
+                    text_id: Some(command_text_id),
+                    ..
+                } = command
+                else {
+                    continue;
+                };
+                if command_text_id == text_id {
+                    return plugin_overlay::overlay_text_byte_index(command, x, y, true);
+                }
+            }
+        }
+        None
+    }
+
+    fn dispatch_overlay_text_pointer(
+        &mut self,
+        ctx: &mut Context,
+        drag: &ActiveOverlayTextDrag,
+        phase: neothesia_plugin_host::api::TextPointerPhase,
+        x: f32,
+        y: f32,
+        byte_index: usize,
+    ) -> bool {
+        let modifiers = ctx.window_state.modifiers_state;
+        let time = self.player.time_without_lead_in() + ctx.config.animation_offset();
+        let input = neothesia_plugin_host::api::TextPointerInput {
+            song_key: self.song_key.clone(),
+            text_id: drag.text_id.clone(),
+            phase,
+            x,
+            y,
+            byte_index,
+            time_ms: time as f64 * 1000.0,
+            shift: modifiers.shift_key(),
+            ctrl: modifiers.control_key(),
+            alt: modifiers.alt_key(),
+            super_key: modifiers.super_key(),
+        };
+        ctx.plugin_manager.dispatch_event_to(
+            &drag.plugin_id,
+            &neothesia_plugin_host::api::PluginEvent::TextPointerInput { input },
+        )
+    }
+
+    /// Handle exact press/drag/release interaction with overlay text that declared
+    /// an API v7 `text_id`. Ordinary pointer input is still delivered for the press
+    /// itself, but drag motion and the terminating release are consumed here so they
+    /// cannot simultaneously trigger rewind or unrelated popup button clicks.
+    fn handle_plugin_text_pointer_input(&mut self, ctx: &mut Context, event: &WindowEvent) -> bool {
+        if !ctx.plugin_manager.wants_pointer_input() {
+            return false;
+        }
+
+        match event {
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } => {
+                let x = ctx.window_state.cursor_logical_position.x;
+                let y = ctx.window_state.cursor_logical_position.y;
+                if y < 75.0 || y >= self.keyboard.pos().y {
+                    return false;
+                }
+                if let Some((plugin_id, text_id, byte_index)) =
+                    self.hit_test_interactive_overlay_text(ctx, x, y)
+                {
+                    let drag = ActiveOverlayTextDrag { plugin_id, text_id };
+                    self.dispatch_overlay_text_pointer(
+                        ctx,
+                        &drag,
+                        neothesia_plugin_host::api::TextPointerPhase::Pressed,
+                        x,
+                        y,
+                        byte_index,
+                    );
+                    self.active_text_drag = Some(drag);
+                }
+                false
+            }
+            WindowEvent::CursorMoved { .. } => {
+                if !ctx.window_state.left_mouse_btn {
+                    self.active_text_drag = None;
+                    return false;
+                }
+                let Some(drag) = self.active_text_drag.clone() else {
+                    return false;
+                };
+                let x = ctx.window_state.cursor_logical_position.x;
+                let y = ctx.window_state.cursor_logical_position.y;
+                if let Some(byte_index) = self.interactive_overlay_text_byte_index(
+                    ctx,
+                    &drag.plugin_id,
+                    &drag.text_id,
+                    x,
+                    y,
+                ) {
+                    self.dispatch_overlay_text_pointer(
+                        ctx,
+                        &drag,
+                        neothesia_plugin_host::api::TextPointerPhase::Dragged,
+                        x,
+                        y,
+                        byte_index,
+                    );
+                }
+                true
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } => {
+                let Some(drag) = self.active_text_drag.take() else {
+                    return false;
+                };
+                let x = ctx.window_state.cursor_logical_position.x;
+                let y = ctx.window_state.cursor_logical_position.y;
+                if let Some(byte_index) = self.interactive_overlay_text_byte_index(
+                    ctx,
+                    &drag.plugin_id,
+                    &drag.text_id,
+                    x,
+                    y,
+                ) {
+                    self.dispatch_overlay_text_pointer(
+                        ctx,
+                        &drag,
+                        neothesia_plugin_host::api::TextPointerPhase::Released,
+                        x,
+                        y,
+                        byte_index,
+                    );
+                }
+                true
+            }
+            _ => false,
+        }
     }
 
     fn handle_plugin_pointer_input(&mut self, ctx: &mut Context, event: &WindowEvent) -> bool {
@@ -556,6 +759,7 @@ impl Scene for PlayingScene {
 
     fn window_event(&mut self, ctx: &mut Context, event: &WindowEvent) {
         if self.handle_plugin_keyboard_input(ctx, event)
+            || self.handle_plugin_text_pointer_input(ctx, event)
             || self.handle_plugin_pointer_input(ctx, event)
             || self.handle_plugin_scroll_input(ctx, event)
         {
@@ -653,6 +857,50 @@ impl Scene for PlayingScene {
                 ));
                 true
             }
+            PluginHostRequest::WriteClipboardText { plugin_id, text } => {
+                let thread = crate::utils::task::thread::spawn(
+                    format!("plugin-clipboard-write-{plugin_id}"),
+                    move || write_clipboard_text(text),
+                );
+                self.futures.push(on_async(
+                    thread.join(),
+                    move |result, _scene, _ctx| match result {
+                        Ok(Ok(())) => {}
+                        Ok(Err(message)) => {
+                            log::warn!("failed to write plugin clipboard text: {message}")
+                        }
+                        Err(_) => log::warn!("plugin clipboard write thread panicked"),
+                    },
+                ));
+                true
+            }
+            PluginHostRequest::ReadClipboardText {
+                plugin_id,
+                request_id,
+            } => {
+                let event_plugin_id = plugin_id.clone();
+                let event_request_id = request_id.clone();
+                let thread = crate::utils::task::thread::spawn(
+                    format!("plugin-clipboard-read-{plugin_id}"),
+                    read_clipboard_text,
+                );
+                self.futures
+                    .push(on_async(thread.join(), move |result, _scene, ctx| {
+                        let result = result.unwrap_or_else(|_| {
+                            neothesia_plugin_host::api::PluginClipboardResult::Failed {
+                                message: "clipboard read thread failed".into(),
+                            }
+                        });
+                        ctx.plugin_manager.dispatch_event_to(
+                            &event_plugin_id,
+                            &neothesia_plugin_host::api::PluginEvent::ClipboardTextFinished {
+                                request_id: event_request_id,
+                                result,
+                            },
+                        );
+                    }));
+                true
+            }
         }
     }
 
@@ -690,6 +938,54 @@ fn last_opened_song_directory(ctx: &Context) -> Option<std::path::PathBuf> {
     ctx.config
         .last_opened_song()
         .and_then(|path| path.parent().map(std::path::Path::to_path_buf))
+}
+
+fn write_clipboard_text(text: String) -> Result<(), String> {
+    let mut clipboard = arboard::Clipboard::new().map_err(|err| err.to_string())?;
+    set_clipboard_text_platform(&mut clipboard, text).map_err(|err| err.to_string())
+}
+
+#[cfg(target_os = "linux")]
+fn set_clipboard_text_platform(
+    clipboard: &mut arboard::Clipboard,
+    text: String,
+) -> Result<(), arboard::Error> {
+    use arboard::SetExtLinux;
+
+    // Linux clipboard contents are served by their owner rather than stored in a
+    // global OS object. Keep this already-background worker alive until another
+    // clipboard owner replaces the text; otherwise copying inside Neothesia could
+    // silently produce an empty clipboard for other applications.
+    clipboard.set().wait().text(text)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn set_clipboard_text_platform(
+    clipboard: &mut arboard::Clipboard,
+    text: String,
+) -> Result<(), arboard::Error> {
+    clipboard.set_text(text)
+}
+
+fn read_clipboard_text() -> neothesia_plugin_host::api::PluginClipboardResult {
+    use neothesia_plugin_host::api::PluginClipboardResult;
+
+    let result = arboard::Clipboard::new()
+        .map_err(|err| err.to_string())
+        .and_then(|mut clipboard| clipboard.get_text().map_err(|err| err.to_string()));
+
+    match result {
+        Ok(content) if content.len() > neothesia_plugin_host::api::MAX_CLIPBOARD_TEXT_BYTES => {
+            PluginClipboardResult::Failed {
+                message: format!(
+                    "clipboard text exceeds the {} byte plugin limit",
+                    neothesia_plugin_host::api::MAX_CLIPBOARD_TEXT_BYTES
+                ),
+            }
+        }
+        Ok(content) => PluginClipboardResult::Loaded { content },
+        Err(message) => PluginClipboardResult::Failed { message },
+    }
 }
 
 async fn import_plugin_file(

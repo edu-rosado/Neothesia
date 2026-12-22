@@ -6,9 +6,9 @@ use std::{
 
 use anyhow::{Context, Result};
 use neothesia_plugin_api::{
-    MAX_EXPORT_FILE_NAME_CHARS, MAX_FILE_EXTENSION_CHARS, MAX_FILE_EXTENSIONS,
-    MAX_FILE_FILTER_NAME_CHARS, MAX_NOTE_LABEL_OVERRIDES, MAX_OVERLAY_COMMANDS,
-    MAX_OVERLAY_TEXT_CHARS, MAX_PLUGIN_FILE_BYTES, MAX_SONG_KEY_CHARS,
+    MAX_CLIPBOARD_TEXT_BYTES, MAX_EXPORT_FILE_NAME_CHARS, MAX_FILE_EXTENSION_CHARS,
+    MAX_FILE_EXTENSIONS, MAX_FILE_FILTER_NAME_CHARS, MAX_NOTE_LABEL_OVERRIDES,
+    MAX_OVERLAY_COMMANDS, MAX_OVERLAY_TEXT_CHARS, MAX_PLUGIN_FILE_BYTES, MAX_SONG_KEY_CHARS,
     MAX_TOP_BAR_BUTTON_LABEL_CHARS, MAX_TOP_BAR_BUTTONS_PER_PLUGIN, MAX_TRACK_BADGE_LABEL_CHARS,
     MAX_TRACK_BADGES_PER_PLUGIN, OverlayCommand, PluginAction, PluginEvent, PluginIcon,
     PluginLogLevel, PluginManifest, permissions, validate_ui_id,
@@ -82,6 +82,14 @@ pub enum PluginHostRequest {
         request_id: String,
         suggested_file_name: String,
         data: String,
+    },
+    WriteClipboardText {
+        plugin_id: String,
+        text: String,
+    },
+    ReadClipboardText {
+        plugin_id: String,
+        request_id: String,
     },
 }
 
@@ -264,6 +272,26 @@ impl PluginManager {
             .iter()
             .filter(|entry| entry.active() && entry.has_permission(permissions::WATERFALL_OVERLAY))
             .flat_map(|entry| entry.ui_overlay.iter().cloned())
+            .collect()
+    }
+
+    /// Ordinary waterfall overlay commands grouped by owning plugin, in the same
+    /// deterministic order used by `overlay_commands`.
+    pub fn overlay_commands_by_plugin(&self) -> Vec<(&str, &[OverlayCommand])> {
+        self.plugins
+            .iter()
+            .filter(|entry| entry.active() && entry.has_permission(permissions::WATERFALL_OVERLAY))
+            .map(|entry| (entry.manifest.id.as_str(), entry.overlay.as_slice()))
+            .collect()
+    }
+
+    /// High-priority waterfall UI commands grouped by owning plugin, in the same
+    /// deterministic order used by `ui_overlay_commands`.
+    pub fn ui_overlay_commands_by_plugin(&self) -> Vec<(&str, &[OverlayCommand])> {
+        self.plugins
+            .iter()
+            .filter(|entry| entry.active() && entry.has_permission(permissions::WATERFALL_OVERLAY))
+            .map(|entry| (entry.manifest.id.as_str(), entry.ui_overlay.as_slice()))
             .collect()
     }
 
@@ -616,6 +644,7 @@ impl PluginManager {
                         PluginEvent::PointerInput { .. }
                             | PluginEvent::KeyboardInput { .. }
                             | PluginEvent::ScrollInput { .. }
+                            | PluginEvent::TextPointerInput { .. }
                     )
             }
             Err(err) => {
@@ -688,6 +717,12 @@ impl PluginManager {
                 .then(|| event.clone()),
             PluginEvent::ScrollInput { .. } => (entry.manifest.api_version >= 6
                 && entry.has_permission(permissions::WATERFALL_INPUT))
+            .then(|| event.clone()),
+            PluginEvent::TextPointerInput { .. } => (entry.manifest.api_version >= 7
+                && entry.has_permission(permissions::WATERFALL_INPUT))
+            .then(|| event.clone()),
+            PluginEvent::ClipboardTextFinished { .. } => (entry.manifest.api_version >= 7
+                && entry.has_permission(permissions::CLIPBOARD_READ))
             .then(|| event.clone()),
             PluginEvent::FileImportFinished { .. } => entry
                 .has_permission(permissions::FILE_IMPORT)
@@ -925,6 +960,20 @@ impl PluginManager {
                 }
                 PluginAction::ClearTrackBadges => {
                     self.plugins[index].track_badges.clear();
+                }
+                PluginAction::SetClipboardText { text } => {
+                    self.host_requests
+                        .push(PluginHostRequest::WriteClipboardText {
+                            plugin_id: plugin_id.into(),
+                            text,
+                        });
+                }
+                PluginAction::RequestClipboardText { request_id } => {
+                    self.host_requests
+                        .push(PluginHostRequest::ReadClipboardText {
+                            plugin_id: plugin_id.into(),
+                            request_id,
+                        });
                 }
             }
         }
@@ -1211,6 +1260,29 @@ fn validate_action(entry: &PluginEntry, action: &PluginAction) -> Result<(), Str
                 ))
             }
         }
+        PluginAction::SetClipboardText { text } => {
+            if !entry.has_permission(permissions::CLIPBOARD_WRITE) {
+                return Err(format!(
+                    "SetClipboardText requires the {} permission",
+                    permissions::CLIPBOARD_WRITE
+                ));
+            }
+            if text.len() > MAX_CLIPBOARD_TEXT_BYTES {
+                return Err(format!(
+                    "clipboard text exceeds the {MAX_CLIPBOARD_TEXT_BYTES} byte limit"
+                ));
+            }
+            Ok(())
+        }
+        PluginAction::RequestClipboardText { request_id } => {
+            if !entry.has_permission(permissions::CLIPBOARD_READ) {
+                return Err(format!(
+                    "RequestClipboardText requires the {} permission",
+                    permissions::CLIPBOARD_READ
+                ));
+            }
+            validate_ui_id(request_id)
+        }
     }
 }
 
@@ -1280,7 +1352,9 @@ fn validate_overlay_command(command: &OverlayCommand) -> Result<(), String> {
             text,
             font_size,
             scroll_y,
+            selection,
             caret,
+            text_id,
             ..
         } => {
             finite(*x, "x")?;
@@ -1296,12 +1370,25 @@ fn validate_overlay_command(command: &OverlayCommand) -> Result<(), String> {
                     "overlay text exceeds the {MAX_OVERLAY_TEXT_CHARS} character limit"
                 ));
             }
+            if let Some(selection) = selection {
+                for byte_index in [selection.start, selection.end] {
+                    if byte_index > text.len() || !text.is_char_boundary(byte_index) {
+                        return Err(
+                            "overlay selection byte indexes must be UTF-8 boundaries within the text"
+                                .into(),
+                        );
+                    }
+                }
+            }
             if let Some(caret) = caret
                 && (caret.byte_index > text.len() || !text.is_char_boundary(caret.byte_index))
             {
                 return Err(
                     "overlay caret byte index must be a UTF-8 boundary within the text".into(),
                 );
+            }
+            if let Some(text_id) = text_id {
+                validate_ui_id(text_id)?;
             }
         }
     }
@@ -1374,7 +1461,9 @@ mod tests {
             OverlayCommand::Text {
                 wrap: false,
                 scroll_y: 0.0,
+                selection: None,
                 caret: None,
+                text_id: None,
                 ..
             }
         ));
@@ -1405,7 +1494,9 @@ mod tests {
             vertical_align: OverlayAlign::Start,
             wrap: true,
             scroll_y: 0.0,
+            selection: None,
             caret: None,
+            text_id: None,
         }
     }
 
@@ -1423,7 +1514,9 @@ mod tests {
             vertical_align: OverlayAlign::Center,
             wrap: false,
             scroll_y: 0.0,
+            selection: None,
             caret: None,
+            text_id: None,
         };
 
         assert!(
@@ -1475,10 +1568,13 @@ mod tests {
             vertical_align: OverlayAlign::Start,
             wrap: true,
             scroll_y: 0.0,
+            selection: None,
             caret: Some(neothesia_plugin_api::OverlayCaret {
                 byte_index: 3,
                 color: [255; 4],
+                follow: false,
             }),
+            text_id: None,
         };
         assert!(
             validate_action(
@@ -1495,6 +1591,7 @@ mod tests {
             *caret = Some(neothesia_plugin_api::OverlayCaret {
                 byte_index: 2,
                 color: [255; 4],
+                follow: false,
             });
         }
         assert!(
@@ -1692,6 +1789,45 @@ mod tests {
         };
         assert!(
             validate_action(&entry(&[permissions::WATERFALL_OVERLAY]), &bad_overrides,).is_err()
+        );
+    }
+    #[test]
+    fn clipboard_actions_require_their_api_v7_permissions() {
+        assert!(
+            validate_action(
+                &entry(&[]),
+                &PluginAction::SetClipboardText {
+                    text: "copy".into()
+                },
+            )
+            .is_err()
+        );
+        assert!(
+            validate_action(
+                &entry(&[permissions::CLIPBOARD_WRITE]),
+                &PluginAction::SetClipboardText {
+                    text: "copy".into()
+                },
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_action(
+                &entry(&[permissions::CLIPBOARD_READ]),
+                &PluginAction::RequestClipboardText {
+                    request_id: "paste".into(),
+                },
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_action(
+                &entry(&[permissions::CLIPBOARD_WRITE]),
+                &PluginAction::RequestClipboardText {
+                    request_id: "paste".into(),
+                },
+            )
+            .is_err()
         );
     }
 }

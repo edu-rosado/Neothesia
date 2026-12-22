@@ -56,6 +56,7 @@ lilt = "0.8"
 winit = "0.30"
 dpi = "0.1"
 rfd = "0.18"
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 cpal = "0.18"
 fluidlite = { version = "0.2", features = ["builtin"] }
 oxisynth = "0.1.0"
